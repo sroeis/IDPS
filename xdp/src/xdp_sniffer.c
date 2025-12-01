@@ -5,6 +5,8 @@
 #include <linux/udp.h>
 #include <linux/tcp.h>
 
+
+// basic struct representing a packet
 struct event_t {
     __u32 src_ip;
     __u32 dst_ip;
@@ -13,11 +15,43 @@ struct event_t {
     __u8  protocol;
 };
 
+// Define a hash map to store blocked IPs
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 1024);
+    __type(key, __u32);      // IPv4 address in network byte order
+    __type(value, __u8);     // boolean or small reason code
+} blocked_ips SEC(".maps");
+
+
+struct mac_key_t {
+    __u8 addr[6];
+};
+
+// Define a hash map to store blocked MACs
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 1024);
+    __type(key, struct mac_key_t);// MAC address
+    __type(value, __u8);
+} blocked_macs SEC(".maps");
+
+// Define a hash map to store blocked ports
+struct {
+    __uint(type, BPF_MAP_TYPE_HASH);
+    __uint(max_entries, 1024);
+    __type(key, __u16);     // Port number in network byte order
+    __type(value, __u8);     // boolean or small reason code
+} blocked_ports SEC(".maps");
+
+// Define a ring buffer map to send events to user space
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
     __uint(max_entries, 1 << 24);   // ~16MB
 } events SEC(".maps");
 
+// XDP program to sniff packets
+//SEC decalres a XDP code section in the ELF(binary file) file
 SEC("xdp")
 int xdp_sniff(struct xdp_md *ctx)
 {
@@ -37,10 +71,28 @@ int xdp_sniff(struct xdp_md *ctx)
     if ((void *)(iph + 1) > data_end)
         return XDP_PASS;
 
+    // check IP
+    __u8 *blocked = bpf_map_lookup_elem(&blocked_ips, &iph->saddr);
+    if (blocked) {
+        // drop immediately if blocked
+        return XDP_DROP;
+    }
+
+    // check MAC
+    struct mac_addr mac_key ={};
+    __builtin_memcpy(mac_key.addr, eth->h_source, 6);
+    if (bpf_map_lookup_elem(&blocked_macs, &mac_key)) {
+        return XDP_DROP;
+    }
+
+
+
+    // Reserve space in ring buffer for the incoming packet 
     struct event_t *e = bpf_ringbuf_reserve(&events, sizeof(struct event_t), 0);
     if (!e)
         return XDP_PASS;
 
+    // Fill event data
     e->src_ip = iph->saddr;
     e->dst_ip = iph->daddr;
     e->protocol = iph->protocol;
@@ -52,14 +104,21 @@ int xdp_sniff(struct xdp_md *ctx)
             e->src_port = tcp->source;
             e->dst_port = tcp->dest;
         }
+        //check if port is blocked
+        uint16_t dport = tcp->dest;
+        if (bpf_map_lookup_elem(&blocked_ports, &dport))
+            return XDP_DROP;
+
     } else if (iph->protocol == IPPROTO_UDP) {
         struct udphdr *udp = (void *)(iph + 1);
         if ((void *)(udp + 1) <= data_end) {
             e->src_port = udp->source;
             e->dst_port = udp->dest;
         }
+        uint16_t dport = udp->dest;
+        if (bpf_map_lookup_elem(&blocked_ports, &dport))
+            return XDP_DROP;
     }
-
     bpf_ringbuf_submit(e, 0);
     return XDP_PASS;  // or XDP_DROP if you want to block
 }
