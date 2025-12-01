@@ -99,7 +99,7 @@ int xdp_sniff(struct xdp_md *ctx)
 
     // Parse TCP/UDP ports
     if (iph->protocol == IPPROTO_TCP) {
-        struct tcphdr *tcp = (void *)(iph + 1);
+        struct tcphdr *tcp = (void *)iph + iph->ihl * 4;
         if ((void *)(tcp + 1) <= data_end) {
             e->src_port = tcp->source;
             e->dst_port = tcp->dest;
@@ -110,7 +110,7 @@ int xdp_sniff(struct xdp_md *ctx)
             return XDP_DROP;
 
     } else if (iph->protocol == IPPROTO_UDP) {
-        struct udphdr *udp = (void *)(iph + 1);
+        struct udphdr *udp = (void *)iph + iph->ihl * 4;
         if ((void *)(udp + 1) <= data_end) {
             e->src_port = udp->source;
             e->dst_port = udp->dest;

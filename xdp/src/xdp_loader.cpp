@@ -15,7 +15,9 @@ struct event_t {
     uint16_t dst_port;
     uint8_t  protocol;
 };
-
+struct mac_key_t {
+    __u8 addr[6];
+};
 static int handle_event(void *ctx, void *data, size_t len)
 {
     event_t *e = (event_t *)data;
@@ -39,9 +41,6 @@ static int handle_event(void *ctx, void *data, size_t len)
 
 void Block(struct bpf_object* obj)
 {
-    blockedip_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ips");
-    blockedMAC_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
-    blockedport_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
 
     if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
         std::cerr << "Failed to load maps" << std::endl;
@@ -87,36 +86,66 @@ void Block(struct bpf_object* obj)
     return 0;
 }
 
-void UnBlock(struct bpf_object* obj,int ip, int mac, int port)
+
+//run example : UnBlock(obj, "192.168.1.20", "aa:bb:cc:dd:ee:ff", 443);
+//unblock only a mac UnBlock(obj, std::nullopt, "00:11:22:33:44:55", std::nullopt);
+//unblock only a port UnBlock(obj, std::nullopt, std::nullopt, 22);
+void UnBlock(struct bpf_object* obj,
+             std::optional<std::string> ip,
+             std::optional<std::string> mac,
+             std::optional<uint16_t> port)
 {
-    if(blockedip_map_fd < 0)
-    {
-        Block(obj);
+    if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
+        std::cerr << "Failed to load maps" << std::endl;
+        return;
     }
 
-    if(ip)
+    if (ip.has_value())
     {
-        in_addr addr;
-        inet_pton(AF_INET, ip, &addr);
-        bpf_map_delete_elem(blockedip_map_fd, &addr.s_addr);
+        in_addr addr{};
+        if (inet_pton(AF_INET, ip->c_str(), &addr) != 1) 
+        {
+            std::cerr << "Invalid IP: " << *ip << std::endl;
+        }else {
+
+            if (bpf_map_delete_elem(blockedip_map_fd, &addr.s_addr) != 0) 
+            {
+                perror("Failed to delete IP from blocked_ips");
+            } else {
+                std::cout << "Unblocked IP: " << *ip << std::endl;
+            }
+        }
+    }
+    if (mac.has_value()) 
+    {
+        mac_key_t key{};
+        unsigned int tmp[6];
+
+        if (sscanf(mac->c_str(), "%x:%x:%x:%x:%x:%x",
+                   &tmp[0], &tmp[1], &tmp[2],
+                   &tmp[3], &tmp[4], &tmp[5]) != 6)
+        {
+            std::cerr << "Invalid MAC: " << *mac << std::endl;
+        } else {
+            for (int i = 0; i < 6; i++) key.addr[i] = (uint8_t)tmp[i];
+
+            if (bpf_map_delete_elem(blockedMAC_map_fd, &key) != 0) {
+                perror("Failed to delete MAC from blocked_macs");
+            } else {
+                std::cout << "Unblocked MAC: " << *mac << std::endl;
+            }
+        }
     }
 
-    if(mac)
-    {   
-        unsigned char mac_bytes[6];
-        sscanf(macStr, "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
-            &mac_bytes[0], &mac_bytes[1], &mac_bytes[2],
-            &mac_bytes[3], &mac_bytes[4], &mac_bytes[5]);
-
-        bpf_map_delete_elem(blockedMAC_map_fd, mac_bytes);
-
-    }
-
-    if(port)
+    if (port.has_value()) 
     {
-        uint16_t p = htons(port);
-        bpf_map_delete_elem(blockedport_map_fd, &p);
+        uint16_t p = htons(*port);
 
+        if (bpf_map_delete_elem(blockedport_map_fd, &p) != 0) {
+            perror("Failed to delete port from blocked_ports");
+        } else {
+            std::cout << "Unblocked port: " << *port << std::endl;
+        }
     }
 }
 
@@ -127,7 +156,7 @@ std::string GetInterfaces()
     struct ifaddrs *ifaddr, *ifa;
     if (getifaddrs(&ifaddr) == -1) {
         perror("getifaddrs");
-        return;
+        return "";
     }
 
     for (ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next) {
@@ -141,9 +170,9 @@ std::string GetInterfaces()
             i++;
         }
     }
-
+    int choice;
     std::cout << "Choose an interface by number: ";
-    std::cin >> int choice; 
+    std::cin >> choice; 
     choice--;
 
     if (choice >= 0 && choice < interfaces.size()) {
@@ -158,12 +187,21 @@ std::string GetInterfaces()
 int main()
 {
     const char *iface = GetInterfaces();// choose your interface
+    if( iface == "")
+    {
+        std::cerr << "No valid interface chosen" << std::endl;
+        return 1;
+    }
 
     struct bpf_object *obj;
     int prog_fd;
     
     obj = bpf_object__open_file("xdp_sniffer.o", nullptr);
     bpf_object__load(obj);
+
+    blockedip_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ips");
+    blockedMAC_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
+    blockedport_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
 
     Block(obj);
     // get program
