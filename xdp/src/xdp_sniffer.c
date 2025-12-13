@@ -4,6 +4,7 @@
 #include <linux/ip.h>
 #include <linux/udp.h>
 #include <linux/tcp.h>
+#include <netinet/in.h>
 
 
 // basic struct representing a packet
@@ -79,11 +80,13 @@ int xdp_sniff(struct xdp_md *ctx)
     }
 
     // check MAC
-    struct mac_addr mac_key ={};
+    struct mac_key_t mac_key = {};
     __builtin_memcpy(mac_key.addr, eth->h_source, 6);
+    
     if (bpf_map_lookup_elem(&blocked_macs, &mac_key)) {
         return XDP_DROP;
     }
+    
 
 
 

@@ -1,23 +1,13 @@
 #include <bpf/libbpf.h>
+#include <bpf/bpf_helpers.h>
 #include <iostream>
 #include <vector>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
+#include <optional>
+#include <net/if.h>
+#include "xdp_loader.h"
 
-
-int blockedip_map_fd;
-int blockedMAC_map_fd;
-int blockedport_map_fd;
-struct event_t {
-    uint32_t src_ip;
-    uint32_t dst_ip;
-    uint16_t src_port;
-    uint16_t dst_port;
-    uint8_t  protocol;
-};
-struct mac_key_t {
-    __u8 addr[6];
-};
 static int handle_event(void *ctx, void *data, size_t len)
 {
     event_t *e = (event_t *)data;
@@ -39,7 +29,7 @@ static int handle_event(void *ctx, void *data, size_t len)
     return 0;
 }
 
-void Block(struct bpf_object* obj)
+void Block(struct bpf_object* obj,DatabaseManager &db)
 {
 
     if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
@@ -48,19 +38,19 @@ void Block(struct bpf_object* obj)
     }
 
     // get the IPs to block from the database or rules file
-    for (auto& ip : get_ips_to_block())
+    for (auto& ip : db.get_ips_to_block())
     {
         uint32_t ip_net;
         inet_pton(AF_INET, ip.c_str(), &ip_net);
         uint8_t val = 1;
 
-        if (bpf_map_update_elem(blockedip_map_fd, &ip_net, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(&blockedip_map_fd, &ip_net, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
 
     // get the MACs to block from the database or rules file
-    for (auto& mac : get_macs_to_block()) 
+    for (auto& mac : db.get_macs_to_block()) 
     {
         unsigned char mac_bytes[6];
         sscanf(mac.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
@@ -68,22 +58,21 @@ void Block(struct bpf_object* obj)
             &mac_bytes[3], &mac_bytes[4], &mac_bytes[5]);
         uint8_t val = 1;
 
-        if (bpf_map_update_elem(blockedMAC_map_fd, mac_bytes, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(&blockedMAC_map_fd, mac_bytes, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
 
     // get the ports to block from the database or rules file
-    for (const auto& port : get_ports_to_block()) 
+    for (const auto& port : db.get_ports_to_block()) 
     {   
         uint16_t p = htons(port);
         uint8_t val = 1;
-        if (bpf_map_update_elem(blockedport_map_fd, &p, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(&blockedport_map_fd, &p, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
 
-    return 0;
 }
 
 
@@ -108,7 +97,7 @@ void UnBlock(struct bpf_object* obj,
             std::cerr << "Invalid IP: " << *ip << std::endl;
         }else {
 
-            if (bpf_map_delete_elem(blockedip_map_fd, &addr.s_addr) != 0) 
+            if (bpf_map_delete_elem(&blockedip_map_fd, &addr.s_addr) != 0) 
             {
                 perror("Failed to delete IP from blocked_ips");
             } else {
@@ -129,7 +118,7 @@ void UnBlock(struct bpf_object* obj,
         } else {
             for (int i = 0; i < 6; i++) key.addr[i] = (uint8_t)tmp[i];
 
-            if (bpf_map_delete_elem(blockedMAC_map_fd, &key) != 0) {
+            if (bpf_map_delete_elem(&blockedMAC_map_fd, &key) != 0) {
                 perror("Failed to delete MAC from blocked_macs");
             } else {
                 std::cout << "Unblocked MAC: " << *mac << std::endl;
@@ -141,7 +130,7 @@ void UnBlock(struct bpf_object* obj,
     {
         uint16_t p = htons(*port);
 
-        if (bpf_map_delete_elem(blockedport_map_fd, &p) != 0) {
+        if (bpf_map_delete_elem(&blockedport_map_fd, &p) != 0) {
             perror("Failed to delete port from blocked_ports");
         } else {
             std::cout << "Unblocked port: " << *port << std::endl;
@@ -176,17 +165,17 @@ std::string GetInterfaces()
     choice--;
 
     if (choice >= 0 && choice < interfaces.size()) {
-        cout << "You chose: " << interfaces[choice] << endl;
+        std::cout << "You chose: " << interfaces[choice] << std::endl;
     } else {
-        cout << "Invalid choice." << endl;
+        std::cout << "Invalid choice." << std::endl;
     }
 
     freeifaddrs(ifaddr);
     return interfaces[choice];
 }
-int main()
+int Load(DatabaseManager &db)
 {
-    const char *iface = GetInterfaces();// choose your interface
+    const char *iface = GetInterfaces().c_str();// choose your interface
     if( iface == "")
     {
         std::cerr << "No valid interface chosen" << std::endl;
@@ -203,7 +192,7 @@ int main()
     blockedMAC_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
     blockedport_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
 
-    Block(obj);
+    Block(obj, db);
     // get program
     struct bpf_program *prog = bpf_object__find_program_by_title(obj, "xdp");
     prog_fd = bpf_program__fd(prog);
@@ -214,6 +203,7 @@ int main()
     int ifindex = if_nametoindex(iface);
     bpf_xdp_attach(ifindex, prog_fd, 0, nullptr);
 
+    
     // get ring buffer map
     int map_fd = bpf_object__find_map_fd_by_name(obj, "events");
     struct ring_buffer *rb = ring_buffer__new(map_fd, handle_event, nullptr, nullptr);
