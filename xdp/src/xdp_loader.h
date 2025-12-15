@@ -2,12 +2,13 @@
 #include <string>
 #include <optional>
 #include <bpf/libbpf.h>
-#include "database/DatabaseManager.h"
+#include "DatabaseManager.h"
 
-// ---- Global map FDs ----
 extern int blockedip_map_fd;
 extern int blockedMAC_map_fd;
 extern int blockedport_map_fd;
+
+class DatabaseManager;
 
 // ---- Structs ----
 struct event_t {

@@ -1,5 +1,5 @@
 #include <bpf/libbpf.h>
-#include <bpf/bpf_helpers.h>
+#include <bpf/bpf.h>
 #include <iostream>
 #include <vector>
 #include <arpa/inet.h>
@@ -7,6 +7,11 @@
 #include <optional>
 #include <net/if.h>
 #include "xdp_loader.h"
+#include <sys/resource.h>
+
+int blockedip_map_fd;
+int blockedMAC_map_fd;
+int blockedport_map_fd;
 
 static int handle_event(void *ctx, void *data, size_t len)
 {
@@ -44,7 +49,7 @@ void Block(struct bpf_object* obj,DatabaseManager &db)
         inet_pton(AF_INET, ip.c_str(), &ip_net);
         uint8_t val = 1;
 
-        if (bpf_map_update_elem(&blockedip_map_fd, &ip_net, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(blockedip_map_fd, &ip_net, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
@@ -58,7 +63,7 @@ void Block(struct bpf_object* obj,DatabaseManager &db)
             &mac_bytes[3], &mac_bytes[4], &mac_bytes[5]);
         uint8_t val = 1;
 
-        if (bpf_map_update_elem(&blockedMAC_map_fd, mac_bytes, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(blockedMAC_map_fd, mac_bytes, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
@@ -68,7 +73,7 @@ void Block(struct bpf_object* obj,DatabaseManager &db)
     {   
         uint16_t p = htons(port);
         uint8_t val = 1;
-        if (bpf_map_update_elem(&blockedport_map_fd, &p, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(blockedport_map_fd, &p, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
@@ -97,7 +102,7 @@ void UnBlock(struct bpf_object* obj,
             std::cerr << "Invalid IP: " << *ip << std::endl;
         }else {
 
-            if (bpf_map_delete_elem(&blockedip_map_fd, &addr.s_addr) != 0) 
+            if (bpf_map_delete_elem(blockedip_map_fd, &addr.s_addr) != 0) 
             {
                 perror("Failed to delete IP from blocked_ips");
             } else {
@@ -118,7 +123,7 @@ void UnBlock(struct bpf_object* obj,
         } else {
             for (int i = 0; i < 6; i++) key.addr[i] = (uint8_t)tmp[i];
 
-            if (bpf_map_delete_elem(&blockedMAC_map_fd, &key) != 0) {
+            if (bpf_map_delete_elem(blockedMAC_map_fd, &key) != 0) {
                 perror("Failed to delete MAC from blocked_macs");
             } else {
                 std::cout << "Unblocked MAC: " << *mac << std::endl;
@@ -130,7 +135,7 @@ void UnBlock(struct bpf_object* obj,
     {
         uint16_t p = htons(*port);
 
-        if (bpf_map_delete_elem(&blockedport_map_fd, &p) != 0) {
+        if (bpf_map_delete_elem(blockedport_map_fd, &p) != 0) {
             perror("Failed to delete port from blocked_ports");
         } else {
             std::cout << "Unblocked port: " << *port << std::endl;
@@ -185,30 +190,51 @@ int Load(DatabaseManager &db)
     struct bpf_object *obj;
     int prog_fd;
     
-    obj = bpf_object__open_file("xdp_sniffer.o", nullptr);
-    bpf_object__load(obj);
 
-    blockedip_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ips");
-    blockedMAC_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
-    blockedport_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
+
+    try
+    {
+        obj = bpf_object__open_file("xdp/src/xdp_sniffer.o", NULL);
+        bpf_object__load(obj);
+
+        blockedip_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ips");
+        blockedMAC_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
+        blockedport_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
+    }
+    catch(const std::exception& e)
+    {
+        std::cout<<"-----------------------------------------------"<<std::endl;
+        e.what();
+    }
+    catch(...)
+    {
+        std::cerr << "An unknown exception type was caught." << std::endl;
+    }
+
+
+
 
     Block(obj, db);
     // get program
     struct bpf_program *prog = bpf_object__find_program_by_title(obj, "xdp");
-    prog_fd = bpf_program__fd(prog);
-
     
-
     // attach to interface
     int ifindex = if_nametoindex(iface);
-    bpf_xdp_attach(ifindex, prog_fd, 0, nullptr);
 
+    struct bpf_link *link = bpf_program__attach_xdp(prog, ifindex);
+    if (!link) {
+        int err = -errno;
+        std::cerr << "Failed to attach XDP program: " << strerror(-err) << std::endl;
+        return 1;
+    }
     
     // get ring buffer map
     int map_fd = bpf_object__find_map_fd_by_name(obj, "events");
     struct ring_buffer *rb = ring_buffer__new(map_fd, handle_event, nullptr, nullptr);
 
     std::cout << "XDP sniffer running..." << std::endl;
+
+    
 
     while (true) {
         ring_buffer__poll(rb, 100);  // blocking wait

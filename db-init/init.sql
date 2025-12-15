@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS Blacklist (
+CREATE TABLE IF NOT EXISTS blacklist (
     id SERIAL PRIMARY KEY,
 
     -- what type of thing is blocked: 'ip', 'mac', or 'port'
@@ -13,3 +13,6 @@ CREATE TABLE IF NOT EXISTS Blacklist (
     -- ensure you don't insert duplicates
     UNIQUE (entry_type, value)
 );
+
+INSERT INTO blacklist(entry_type, value) VALUES
+('ip', '192.168.255.123');

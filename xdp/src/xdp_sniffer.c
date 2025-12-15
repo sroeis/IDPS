@@ -4,7 +4,7 @@
 #include <linux/ip.h>
 #include <linux/udp.h>
 #include <linux/tcp.h>
-#include <netinet/in.h>
+#include <linux/in.h>
 
 
 // basic struct representing a packet
@@ -100,27 +100,47 @@ int xdp_sniff(struct xdp_md *ctx)
     e->dst_ip = iph->daddr;
     e->protocol = iph->protocol;
 
+
     // Parse TCP/UDP ports
-    if (iph->protocol == IPPROTO_TCP) {
-        struct tcphdr *tcp = (void *)iph + iph->ihl * 4;
-        if ((void *)(tcp + 1) <= data_end) {
+    if (iph->protocol == IPPROTO_TCP) 
+    {
+        // Calculate the address of the TCP header
+        struct tcphdr *tcp = (void *)iph + (iph->ihl * 4);
+        
+        // Define the end boundary of the TCP header we are accessing
+        void *tcp_end = (void *)tcp + sizeof(struct tcphdr);
+
+        // Explicitly check if the entire standard TCP header (20 bytes) fits
+        if (tcp_end <= data_end) 
+        {
             e->src_port = tcp->source;
             e->dst_port = tcp->dest;
-        }
-        //check if port is blocked
-        uint16_t dport = tcp->dest;
-        if (bpf_map_lookup_elem(&blocked_ports, &dport))
-            return XDP_DROP;
 
-    } else if (iph->protocol == IPPROTO_UDP) {
-        struct udphdr *udp = (void *)iph + iph->ihl * 4;
+            // check if port is blocked
+            __u16 dport = tcp->dest;
+            if (bpf_map_lookup_elem(&blocked_ports, &dport))
+            {
+                bpf_ringbuf_discard(e, 0);  // MUST discard before returning
+                return XDP_DROP;
+            }
+
+        }
+
+    } else if (iph->protocol == IPPROTO_UDP) 
+    {
+        
+        struct udphdr *udp = (void *)iph + (iph->ihl * 4);
+        
         if ((void *)(udp + 1) <= data_end) {
             e->src_port = udp->source;
             e->dst_port = udp->dest;
         }
-        uint16_t dport = udp->dest;
+        __u16 dport = udp->dest;
         if (bpf_map_lookup_elem(&blocked_ports, &dport))
+        {
+            bpf_ringbuf_discard(e, 0);  // MUST discard before returning
             return XDP_DROP;
+        }
     }
     bpf_ringbuf_submit(e, 0);
     return XDP_PASS;  // or XDP_DROP if you want to block
