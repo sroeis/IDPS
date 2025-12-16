@@ -45,6 +45,13 @@ struct {
     __type(value, __u8);     // boolean or small reason code
 } blocked_ports SEC(".maps");
 
+
+//---------------------------------------
+// dropped packets map (for future use)??
+//---------------------------------------
+
+
+
 // Define a ring buffer map to send events to user space
 struct {
     __uint(type, BPF_MAP_TYPE_RINGBUF);
@@ -118,6 +125,8 @@ int xdp_sniff(struct xdp_md *ctx)
             __u16 dport = tcp->dest;
             if (bpf_map_lookup_elem(&blocked_ports, &dport))
             {
+                // we could add a dropped packet into a dedicated map before we drop it so we could keep 
+                // track of those packets and display them in the gui.
                 bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
                 return XDP_DROP;
             }
