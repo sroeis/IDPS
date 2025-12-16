@@ -52,7 +52,6 @@ struct {
 } events SEC(".maps");
 
 // XDP program to sniff packets
-//SEC decalres a XDP code section in the ELF(binary file) file
 SEC("xdp")
 int xdp_sniff(struct xdp_md *ctx)
 {
@@ -72,42 +71,41 @@ int xdp_sniff(struct xdp_md *ctx)
     if ((void *)(iph + 1) > data_end)
         return XDP_PASS;
 
-    // check IP
-    __u8 *blocked = bpf_map_lookup_elem(&blocked_ips, &iph->saddr);
-    if (blocked) {
+    // Check IP
+    __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &iph->saddr);
+    if (blocked_ip) {
         // drop immediately if blocked
         return XDP_DROP;
     }
 
-    // check MAC
+    // Check MAC
     struct mac_key_t mac_key = {};
+    // Verifier is fine with this, as data/eth is known good up to 14 bytes
     __builtin_memcpy(mac_key.addr, eth->h_source, 6);
     
     if (bpf_map_lookup_elem(&blocked_macs, &mac_key)) {
         return XDP_DROP;
     }
     
-
-
+    // --- Start Ring Buffer Handling ---
 
     // Reserve space in ring buffer for the incoming packet 
     struct event_t *e = bpf_ringbuf_reserve(&events, sizeof(struct event_t), 0);
     if (!e)
         return XDP_PASS;
 
-    // Fill event data
+    // Fill base event data
     e->src_ip = iph->saddr;
     e->dst_ip = iph->daddr;
     e->protocol = iph->protocol;
-
+    e->src_port = 0; // Initialize ports to 0
+    e->dst_port = 0;
 
     // Parse TCP/UDP ports
     if (iph->protocol == IPPROTO_TCP) 
     {
         // Calculate the address of the TCP header
         struct tcphdr *tcp = (void *)iph + (iph->ihl * 4);
-        
-        // Define the end boundary of the TCP header we are accessing
         void *tcp_end = (void *)tcp + sizeof(struct tcphdr);
 
         // Explicitly check if the entire standard TCP header (20 bytes) fits
@@ -120,30 +118,51 @@ int xdp_sniff(struct xdp_md *ctx)
             __u16 dport = tcp->dest;
             if (bpf_map_lookup_elem(&blocked_ports, &dport))
             {
-                bpf_ringbuf_discard(e, 0);  // MUST discard before returning
+                bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
                 return XDP_DROP;
             }
-
+            
+            // Successfully processed, submit and pass
+            bpf_ringbuf_submit(e, 0);
+            return XDP_PASS;
+        } else {
+            // Header is incomplete, discard the reservation and pass
+            bpf_ringbuf_discard(e, 0);
+            return XDP_PASS;
         }
 
     } else if (iph->protocol == IPPROTO_UDP) 
     {
-        
         struct udphdr *udp = (void *)iph + (iph->ihl * 4);
+        void *udp_end = (void *)udp + sizeof(struct udphdr);
         
-        if ((void *)(udp + 1) <= data_end) {
+        // Explicitly check if the entire standard UDP header (8 bytes) fits
+        if (udp_end <= data_end) {
             e->src_port = udp->source;
             e->dst_port = udp->dest;
+            
+            __u16 dport = udp->dest;
+            if (bpf_map_lookup_elem(&blocked_ports, &dport))
+            {
+                bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
+                return XDP_DROP;
+            }
+
+            // Successfully processed, submit and pass
+            bpf_ringbuf_submit(e, 0);
+            return XDP_PASS;
+        } else {
+            // Header is incomplete, discard the reservation and pass
+            bpf_ringbuf_discard(e, 0);
+            return XDP_PASS;
         }
-        __u16 dport = udp->dest;
-        if (bpf_map_lookup_elem(&blocked_ports, &dport))
-        {
-            bpf_ringbuf_discard(e, 0);  // MUST discard before returning
-            return XDP_DROP;
-        }
+
+    } else {
+        // Protocol is neither TCP nor UDP (e.g., ICMP), so we discard the buffer 
+        // as we couldn't fill port information.
+        bpf_ringbuf_discard(e, 0);
+        return XDP_PASS;
     }
-    bpf_ringbuf_submit(e, 0);
-    return XDP_PASS;  // or XDP_DROP if you want to block
 }
 
 char _license[] SEC("license") = "GPL";
