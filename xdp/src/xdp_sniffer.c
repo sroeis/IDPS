@@ -5,16 +5,9 @@
 #include <linux/udp.h>
 #include <linux/tcp.h>
 #include <linux/in.h>
+ 
 
 
-// basic struct representing a packet
-struct event_t {
-    __u32 src_ip;
-    __u32 dst_ip;
-    __u16 src_port;
-    __u16 dst_port;
-    __u8  protocol;
-};
 
 // Define a hash map to store blocked IPs
 struct {
@@ -71,7 +64,12 @@ int xdp_sniff(struct xdp_md *ctx)
         return XDP_PASS;
 
     if (eth->h_proto != __constant_htons(ETH_P_IP))
-        return XDP_PASS;
+        if(eth->h_proto != __constant_htons(ETH_P_ARP))
+            return XDP_PASS;
+        else
+        {
+            
+        }
 
     // Parse IP
     struct iphdr *iph = (void *)(eth + 1);

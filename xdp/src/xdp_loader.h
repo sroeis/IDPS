@@ -3,21 +3,24 @@
 #include <optional>
 #include <bpf/libbpf.h>
 #include "DatabaseManager.h"
+#include "detection/SignatureEngine.h"
+#include "Packet.h"
+#include "Event.h"
 
 extern int blockedip_map_fd;
 extern int blockedMAC_map_fd;
 extern int blockedport_map_fd;
 
+SignatureEngine Engine;
+
+// thread-safe ring of parsed packets for later processing
+static std::vector<Packet> events;
+static std::mutex events_mtx;
+static constexpr size_t MAX_EVENTS = 10000;
+
 class DatabaseManager;
 
 // ---- Structs ----
-struct event_t {
-    uint32_t src_ip;
-    uint32_t dst_ip;
-    uint16_t src_port;
-    uint16_t dst_port;
-    uint8_t  protocol;
-};
 
 struct mac_key_t {
     __u8 addr[6];

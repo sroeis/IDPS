@@ -8,28 +8,56 @@
 #include <net/if.h>
 #include "xdp_loader.h"
 #include <sys/resource.h>
+#include <mutex>
+
 
 int blockedip_map_fd;
 int blockedMAC_map_fd;
 int blockedport_map_fd;
 
+
+
 static int handle_event(void *ctx, void *data, size_t len)
 {
+    if (len < sizeof(event_t)) return -1;
+
     event_t *e = (event_t *)data;
 
-    char src_buf[16], dst_buf[16];
-    inet_ntop(AF_INET, &e->src_ip, src_buf, sizeof(src_buf));
-    inet_ntop(AF_INET, &e->dst_ip, dst_buf, sizeof(dst_buf));
+    // Convert IPs to presentation form
+    char src_buf[INET_ADDRSTRLEN], dst_buf[INET_ADDRSTRLEN];
+    struct in_addr src_addr, dst_addr;
+    src_addr.s_addr = e->src_ip;
+    dst_addr.s_addr = e->dst_ip;
 
-    std::cout << "Packet: " << src_buf << ":" << ntohs(e->src_port)
-              << " -> " << dst_buf << ":" << ntohs(e->dst_port)
-              << " proto=" << (int)e->protocol << std::endl;
+    if (!inet_ntop(AF_INET, &src_addr, src_buf, sizeof(src_buf))) 
+    {
+        strncpy(src_buf, "0.0.0.0", sizeof(src_buf));
+        src_buf[sizeof(src_buf)-1] = '\0';
+    }
+    if (!inet_ntop(AF_INET, &dst_addr, dst_buf, sizeof(dst_buf)))
+    {
+        strncpy(dst_buf, "0.0.0.0", sizeof(dst_buf));
+        dst_buf[sizeof(dst_buf)-1] = '\0';
+    }
 
-    // Here you integrate your IDPS:
-    // - signature checks
-    // - anomaly logic
-    // - attack classification
-    // - call mitigation functions
+    // Ports stored in event_t are network order (copied from TCP/UDP headers), convert to host order
+    uint16_t src_port = ntohs(e->src_port);
+    uint16_t dst_port = ntohs(e->dst_port);
+
+    //create the packet object
+    Packet pkt(std::string(src_buf), std::string(dst_buf), src_port, dst_port, e->protocol);
+
+    // Optional logging for visibility
+    std::cout << "Parsed packet: " << pkt.to_string() << std::endl;
+
+    // Process packet through signature engine
+    Engine.Proccess(pkt);
+
+
+    // Store event in thread-safe vector
+    std::lock_guard<std::mutex> lg(events_mtx);
+    if (events.size() >= MAX_EVENTS) events.erase(events.begin()); // or use deque/circular buffer
+    events.push_back(std::move(pkt));
 
     return 0;
 }
