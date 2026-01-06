@@ -5,7 +5,7 @@
 #include <linux/udp.h>
 #include <linux/tcp.h>
 #include <linux/in.h>
- 
+#include "Event.h"
 
 
 
@@ -64,10 +64,10 @@ int xdp_sniff(struct xdp_md *ctx)
         return XDP_PASS;
 
     if (eth->h_proto != __constant_htons(ETH_P_IP))
+    // handle arp 
         if(eth->h_proto != __constant_htons(ETH_P_ARP))
             return XDP_PASS;
-        else
-        {
+        else{
             
         }
 

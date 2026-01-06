@@ -6,18 +6,18 @@ void SignatureEngine::LoadSignatures(const std::string &filepath)
 
 void SignatureEngine::Proccess(Packet &packet)
 {
-
+    /*
     if()
     switch (packet.protocol)
     {
     case IPPROTO_TCP:
-        /* code */
+        code
         break;
     case IPPROTO_UDP:
-        /* code */
+        code 
         break;
     case IPPROTO_ICMP:
-        /* code */
+        code 
         break; 
     case IPPROTO_ARP:
         
@@ -26,4 +26,5 @@ void SignatureEngine::Proccess(Packet &packet)
     default:
         break;
     }
+    */
 }

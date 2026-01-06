@@ -8,13 +8,14 @@
 #include <net/if.h>
 #include "xdp_loader.h"
 #include <sys/resource.h>
-#include <mutex>
-
 
 int blockedip_map_fd;
 int blockedMAC_map_fd;
 int blockedport_map_fd;
 
+SignatureEngine Engine;
+std::vector<Packet> events;
+std::mutex events_mtx;
 
 
 static int handle_event(void *ctx, void *data, size_t len)
@@ -23,29 +24,8 @@ static int handle_event(void *ctx, void *data, size_t len)
 
     event_t *e = (event_t *)data;
 
-    // Convert IPs to presentation form
-    char src_buf[INET_ADDRSTRLEN], dst_buf[INET_ADDRSTRLEN];
-    struct in_addr src_addr, dst_addr;
-    src_addr.s_addr = e->src_ip;
-    dst_addr.s_addr = e->dst_ip;
-
-    if (!inet_ntop(AF_INET, &src_addr, src_buf, sizeof(src_buf))) 
-    {
-        strncpy(src_buf, "0.0.0.0", sizeof(src_buf));
-        src_buf[sizeof(src_buf)-1] = '\0';
-    }
-    if (!inet_ntop(AF_INET, &dst_addr, dst_buf, sizeof(dst_buf)))
-    {
-        strncpy(dst_buf, "0.0.0.0", sizeof(dst_buf));
-        dst_buf[sizeof(dst_buf)-1] = '\0';
-    }
-
-    // Ports stored in event_t are network order (copied from TCP/UDP headers), convert to host order
-    uint16_t src_port = ntohs(e->src_port);
-    uint16_t dst_port = ntohs(e->dst_port);
-
     //create the packet object
-    Packet pkt(std::string(src_buf), std::string(dst_buf), src_port, dst_port, e->protocol);
+    Packet pkt = Packet::from_event(*e);
 
     // Optional logging for visibility
     std::cout << "Parsed packet: " << pkt.to_string() << std::endl;
@@ -62,7 +42,7 @@ static int handle_event(void *ctx, void *data, size_t len)
     return 0;
 }
 
-void Block(struct bpf_object* obj,DatabaseManager &db)
+void Block(DatabaseManager &db)
 {
 
     if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
@@ -112,11 +92,13 @@ void Block(struct bpf_object* obj,DatabaseManager &db)
 //run example : UnBlock(obj, "192.168.1.20", "aa:bb:cc:dd:ee:ff", 443);
 //unblock only a mac UnBlock(obj, std::nullopt, "00:11:22:33:44:55", std::nullopt);
 //unblock only a port UnBlock(obj, std::nullopt, std::nullopt, 22);
-void UnBlock(struct bpf_object* obj,
-             std::optional<std::string> ip,
-             std::optional<std::string> mac,
-             std::optional<uint16_t> port)
+void UnBlock
+(
+    std::optional<std::string> ip,
+    std::optional<std::string> mac,
+    std::optional<uint16_t> port)
 {
+    // TODO: delete the entries from the dataase
     if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
         std::cerr << "Failed to load maps" << std::endl;
         return;
@@ -197,7 +179,8 @@ std::string GetInterfaces()
     std::cin >> choice; 
     choice--;
 
-    if (choice >= 0 && choice < interfaces.size()) {
+
+    if (choice >= 0 && choice < static_cast<int>(interfaces.size())) {
         std::cout << "You chose: " << interfaces[choice] << std::endl;
     } else {
         std::cout << "Invalid choice." << std::endl;
@@ -215,11 +198,7 @@ int Load(DatabaseManager &db)
         return 1;
     }
 
-    struct bpf_object *obj;
-    int prog_fd;
-    
-
-
+    struct bpf_object *obj;    
     try
     {
         obj = bpf_object__open_file("xdp/src/xdp_sniffer.o", NULL);
@@ -242,7 +221,7 @@ int Load(DatabaseManager &db)
 
 
 
-    Block(obj, db);
+    Block(db);
     // get program
     struct bpf_program *prog = bpf_object__find_program_by_title(obj, "xdp");
     
@@ -268,3 +247,6 @@ int Load(DatabaseManager &db)
         ring_buffer__poll(rb, 100);  // blocking wait
     }
 }
+
+
+

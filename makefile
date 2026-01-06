@@ -10,11 +10,11 @@ CXXFLAGS = -Wall -Wextra -std=c++17 -O2
 
 # 1. Added -I/usr/include/$(ARCH_Machine)-linux-gnu to find asm/types.h
 # 2. Changed -D__TARGET_ARCH_x86 to -D__TARGET_ARCH_$(ARCH_BPF) for portability
-BPF_CFLAGS = -O2 -g -target bpf -D__TARGET_ARCH_$(ARCH_BPF) \
+BPF_CFLAGS = -O2 -g -target bpf -D__TARGET_ARCH_$(ARCH_BPF) -D__x86_64__\
              -I/usr/include/$(ARCH_Machine)-linux-gnu
 
-INCLUDES = -I./database -I./xdp
-LIBS = -lbpf -lelf -lpq
+INCLUDES = -I./database -I./xdp -I./detection -I./alerts
+LIBS = -lbpf -lelf -lpq -lcurl
 
 XDP_SRC = xdp/src/xdp_sniffer.c
 XDP_OBJ = xdp/src/xdp_sniffer.o
@@ -22,7 +22,9 @@ XDP_OBJ = xdp/src/xdp_sniffer.o
 SRCS = \
     main.cpp \
     xdp/src/xdp_loader.cpp \
-    database/DatabaseManager.cpp
+    database/DatabaseManager.cpp \
+	detection/SignatureEngine.cpp \
+	alerts/AlertManager.cpp
 
 TARGET = idps
 

@@ -3,6 +3,10 @@
 #include <string>
 #include <cstdint>
 #include <cstdio>
+#include <arpa/inet.h>
+#include <cstring>
+#include "Event.h"
+
 
 class Packet
 {
@@ -23,5 +27,35 @@ public:
         snprintf(buf, sizeof(buf), "%s:%u -> %s:%u proto=%u",
                  src_ip.c_str(), src_port, dst_ip.c_str(), dst_port, (unsigned)protocol);
         return std::string(buf);
+    }
+
+    static Packet from_event(const struct event_t &e)
+    {
+        
+        // Convert IPs to presentation form
+        char src_buf[INET_ADDRSTRLEN], dst_buf[INET_ADDRSTRLEN];
+        struct in_addr src_addr, dst_addr;
+        src_addr.s_addr = e.src_ip;
+        dst_addr.s_addr = e.dst_ip;
+
+        if (!inet_ntop(AF_INET, &src_addr, src_buf, sizeof(src_buf))) 
+        {
+            strncpy(src_buf, "0.0.0.0", sizeof(src_buf));
+            src_buf[sizeof(src_buf)-1] = '\0';
+        }
+        if (!inet_ntop(AF_INET, &dst_addr, dst_buf, sizeof(dst_buf)))
+        {
+            strncpy(dst_buf, "0.0.0.0", sizeof(dst_buf));
+            dst_buf[sizeof(dst_buf)-1] = '\0';
+        }
+
+        // Ports stored in event_t are network order (copied from TCP/UDP headers), convert to host order
+        uint16_t src_port = ntohs(e.src_port);
+        uint16_t dst_port = ntohs(e.dst_port);
+
+        Packet pkt(std::string(src_buf), std::string(dst_buf), src_port, dst_port, e.protocol);
+        
+        return pkt;
+
     }
 };
