@@ -48,7 +48,7 @@ static size_t payload_source(char *ptr, size_t size, size_t nmemb, void *userp) 
     return 0;
 }
 
-void AlertManager::SendAlert(const std::string &to_mail, const std::string &alert_message) {
+void SendAlert(const std::string &to_mail, const std::string &alert_message) {
 
     CURL *curl;
     CURLcode res = CURLE_OK;

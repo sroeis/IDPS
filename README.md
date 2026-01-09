@@ -74,6 +74,19 @@ docker compose --env-file .env up
 
 ```bash
 docker compose up --build
+
+
+
+if you want to run something inside the database in docker do the following:
+press 'd' to detach after running compose up 
+after that enter this command:
+
+docker exec -it idps_postgres psql -U idps idpsdb
+
+after that you can execute commands
+do \dt to see the tables
+\d blacklist to see what that table looks like
+or just run sql code.
 ```
 
 5. **Run React Frontend**

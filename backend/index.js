@@ -29,16 +29,27 @@ app.get('/api/blacklist', async (req, res) => {
         // Query the database. You'll need to create this 'test_table' later.
         const result = await client.query('SELECT * FROM blacklist');
         res.json(result.rows);
-    } catch (err) {
+    } 
+    catch (err) 
+    {
         console.error('Database Error:', err);
         // Send a 500 error back to the frontend
         res.status(500).json({ error: 'Failed to fetch data from the database.' });
     }
-    finally{
+    finally
+    {
         client.release();
     }
 });
 
 app.listen(port, () => {
   console.log(`✅ Backend API listening at http://localhost:${port}`);
+});
+
+app.post('/api/add-to-blacklist', async (req, res) => {
+
+    const client = await pool.connect();
+    try 
+    {
+      
 });

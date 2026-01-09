@@ -27,7 +27,12 @@ void DatabaseManager::disconnect() {
 std::vector<std::string> DatabaseManager::get_ips_to_block() {
     std::vector<std::string> result;
 
-    const char* query = "SELECT ip FROM blocked_ips;";
+    // thats just wrong 
+    const char* query = "SELECT * FROM blacklist WHERE entrytype = 'ip';";
+    /*
+    SELECT * FROM blacklist WHERE entrytype = 'ip';
+    
+    */
     PGresult* res = PQexec(conn, query);
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
@@ -49,7 +54,7 @@ std::vector<std::string> DatabaseManager::get_macs_to_block()
 {
     std::vector<std::string> result;
 
-    const char* query = "SELECT mac FROM blocked_macs;";
+    const char* query = "SELECT * FROM blacklist WHERE entrytype = 'mac';";
     PGresult* res = PQexec(conn, query);
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
@@ -64,13 +69,14 @@ std::vector<std::string> DatabaseManager::get_macs_to_block()
     }
 
     PQclear(res);
-    return result;}
+    return result;
+}
 
 std::vector<uint16_t> DatabaseManager::get_ports_to_block()
 {
     std::vector<uint16_t> result;
 
-    const char* query = "SELECT port FROM blocked_ports;";
+    const char* query = "SELECT * FROM blacklist WHERE entrytype = 'port';";
     PGresult* res = PQexec(conn, query);
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
@@ -85,4 +91,91 @@ std::vector<uint16_t> DatabaseManager::get_ports_to_block()
     }
 
     PQclear(res);
-    return result;}
+    return result;
+}
+
+void DatabaseManager::addBlock(int type, const std::string &value)
+{
+    std::string Stype;
+    switch (type)
+    {
+        case BLOCK_TYPE_IP:
+            Stype = "ip";
+            break;
+        case BLOCK_TYPE_MAC:
+            Stype = "mac";
+            break;
+        case BLOCK_TYPE_PORT:
+            Stype = "port";
+            break;
+        default:
+            std::cerr << "Invalid block type" << std::endl;
+            return;
+    }
+
+    const char* paramValues[2];
+    paramValues[0] = Stype.c_str();
+    paramValues[1] = value.c_str();
+
+    PGresult* res = PQexecParams(
+        conn,
+        "INSERT INTO blacklist(entry_type, value) VALUES ($1, $2);",
+        2,          // number of params
+        nullptr,    // let postgres infer types
+        paramValues,
+        nullptr,    // param lengths (not needed for text)
+        nullptr,    // param formats (text)
+        0           // result format (text)
+    );
+
+    if (PQresultStatus(res) != PGRES_COMMAND_OK) {
+        std::cerr << "Insert failed: " << PQerrorMessage(conn) << std::endl;
+    }
+
+    PQclear(res);
+
+}
+
+bool DatabaseManager::removeBlock(int type, const std::string &value)
+{
+    std::string Stype;
+    switch (type)
+    {
+        case BLOCK_TYPE_IP:
+            Stype = "ip";
+            break;
+        case BLOCK_TYPE_MAC:
+            Stype = "mac";
+            break;
+        case BLOCK_TYPE_PORT:
+            Stype = "port";
+            break;
+        default:
+            std::cerr << "Invalid block type" << std::endl;
+            return false;
+    }
+
+    const char* paramValues[2];
+    paramValues[0] = Stype.c_str();
+    paramValues[1] = value.c_str();
+
+    PGresult* res = PQexecParams(
+        conn,
+        "DELETE FROM blacklist WHERE entryType = $1 AND value = $2;",
+        2,          // number of params
+        nullptr,    // let postgres infer types
+        paramValues,
+        nullptr,    // param lengths (not needed for text)
+        nullptr,    // param formats (text)
+        0           // result format (text)
+    );
+
+    if (PQresultStatus(res) != PGRES_COMMAND_OK) {
+        std::cerr << "Delete failed: " << PQerrorMessage(conn) << std::endl;
+        PQclear(res);
+        return false;
+    }
+
+    PQclear(res);
+    return true;
+}

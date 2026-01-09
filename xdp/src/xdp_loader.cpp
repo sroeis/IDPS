@@ -94,6 +94,7 @@ void Block(DatabaseManager &db)
 //unblock only a port UnBlock(obj, std::nullopt, std::nullopt, 22);
 void UnBlock
 (
+    DatabaseManager &db,
     std::optional<std::string> ip,
     std::optional<std::string> mac,
     std::optional<uint16_t> port)
@@ -114,9 +115,21 @@ void UnBlock
 
             if (bpf_map_delete_elem(blockedip_map_fd, &addr.s_addr) != 0) 
             {
-                perror("Failed to delete IP from blocked_ips");
-            } else {
+                std::cerr << "Failed to delete IP from blocked_ips" << std::endl;
+            } 
+            else
+            {
                 std::cout << "Unblocked IP: " << *ip << std::endl;
+            }
+
+            if(!db.removeBlock(BLOCK_TYPE_IP, *ip))
+            {
+                std::cerr << "Failed to remove IP from database: " << *ip << std::endl;
+
+            }
+            else
+            {
+                std::cout << "Removed IP from database: " << *ip << std::endl;
             }
         }
     }
@@ -133,10 +146,21 @@ void UnBlock
         } else {
             for (int i = 0; i < 6; i++) key.addr[i] = (uint8_t)tmp[i];
 
-            if (bpf_map_delete_elem(blockedMAC_map_fd, &key) != 0) {
-                perror("Failed to delete MAC from blocked_macs");
-            } else {
+            if (bpf_map_delete_elem(blockedMAC_map_fd, &key) != 0) 
+            {
+                std::cerr << "Failed to delete MAC from blocked_macs" << std::endl;
+            }
+            else
+            {
                 std::cout << "Unblocked MAC: " << *mac << std::endl;
+            }
+            if(!db.removeBlock(BLOCK_TYPE_MAC, *mac))
+            {
+                std::cerr << "Failed to remove MAC from database: " << *mac << std::endl;
+            }
+            else
+            {
+                std::cout << "Removed MAC from database: " << *mac << std::endl;
             }
         }
     }
@@ -145,10 +169,21 @@ void UnBlock
     {
         uint16_t p = htons(*port);
 
-        if (bpf_map_delete_elem(blockedport_map_fd, &p) != 0) {
-            perror("Failed to delete port from blocked_ports");
-        } else {
+        if (bpf_map_delete_elem(blockedport_map_fd, &p) != 0)
+        {
+            std::cerr << "Failed to delete port from blocked_ports" << std::endl;
+        }
+        else
+        {
             std::cout << "Unblocked port: " << *port << std::endl;
+        }
+        if(!db.removeBlock(BLOCK_TYPE_PORT, std::to_string(*port)))
+        {
+            std::cerr << "Failed to remove port from database: " << *port << std::endl;
+        }
+        else
+        {
+            std::cout << "Removed port from database: " << *port << std::endl;
         }
     }
 }

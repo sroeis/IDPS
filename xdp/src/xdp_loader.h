@@ -35,7 +35,7 @@ static int handle_event(void *ctx, void *data, size_t len);
 void Block(DatabaseManager &db);
 
 // Unblock IP/MAC/port
-void UnBlock(
+void UnBlock(DatabaseManager &db,
              std::optional<std::string> ip,
              std::optional<std::string> mac,
              std::optional<uint16_t> port);

@@ -6,7 +6,7 @@
 int main()
 {
 
-    //AlertManager::SendAlert("roeis239@gmail.com", "System started successfully.");
+    //SendAlert("roeis239@gmail.com", "System started successfully.");
     
     
     DatabaseManager db("host=127.0.0.1 dbname=idpsdb user=idps password=idps123");

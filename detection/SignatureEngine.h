@@ -29,6 +29,17 @@ private:
 
 
 /*
+
+
+
+{
+  "id" : 0,
+  "name" : "ARP Spoofing",
+  "IsEnabled" : true,
+  "Action" : "ALERT",// or "BLOCK" "DROP" "LOG"
+  //More fields idk "
+
+}
 {
   "id": 1,
   "name": "SSH Brute Force",
