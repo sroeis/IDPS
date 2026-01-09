@@ -119,7 +119,7 @@ void DatabaseManager::addBlock(int type, const std::string &value)
 
     PGresult* res = PQexecParams(
         conn,
-        "INSERT INTO blacklist(entry_type, value) VALUES ($1, $2);",
+        "INSERT INTO blacklist(entrytype, value) VALUES ($1, $2);",
         2,          // number of params
         nullptr,    // let postgres infer types
         paramValues,
@@ -161,7 +161,7 @@ bool DatabaseManager::removeBlock(int type, const std::string &value)
 
     PGresult* res = PQexecParams(
         conn,
-        "DELETE FROM blacklist WHERE entryType = $1 AND value = $2;",
+        "DELETE FROM blacklist WHERE entrytype = $1 AND value = $2;",
         2,          // number of params
         nullptr,    // let postgres infer types
         paramValues,
