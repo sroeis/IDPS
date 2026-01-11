@@ -16,6 +16,14 @@ bool DatabaseManager::connect() {
         return false;
     }
 
+    PGresult* res = PQexec(conn, "LISTEN blacklist_update");
+    if (PQresultStatus(res) != PGRES_COMMAND_OK) {
+        fprintf(stderr, "LISTEN failed: %s\n", PQerrorMessage(conn));
+        PQclear(res);
+        exit(1);
+    }
+    PQclear(res);
+
     return true;
 }
 
@@ -179,3 +187,4 @@ bool DatabaseManager::removeBlock(int type, const std::string &value)
     PQclear(res);
     return true;
 }
+

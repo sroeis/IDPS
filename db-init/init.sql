@@ -13,3 +13,26 @@ CREATE TABLE IF NOT EXISTS blacklist (
     -- ensure you don't insert duplicates
     UNIQUE (entryType, value)
 );
+
+CREATE OR REPLACE FUNCTION notify_blacklist()
+RETURNS trigger AS $$
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        PERFORM pg_notify(
+            'blacklist_update',
+            'ADD:' || NEW.type || ':' || NEW.value
+        );
+    ELSIF TG_OP = 'DELETE' THEN
+        PERFORM pg_notify(
+            'blacklist_update',
+            'DEL:' || OLD.type || ':' || OLD.value
+        );
+    END IF;
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+
+CREATE TRIGGER blacklist_notify
+AFTER INSERT OR DELETE ON blacklist
+FOR EACH ROW EXECUTE FUNCTION notify_blacklist();

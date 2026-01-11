@@ -12,6 +12,8 @@ public:
     DatabaseManager(const std::string& conninfo);
     ~DatabaseManager();
 
+    PGconn *getConnection() { return conn; }
+
     bool connect();
     void disconnect();
 
@@ -23,6 +25,7 @@ public:
     
     void addBlock(int type /* 0-ip,1-mac,2-port */, const std::string& value);
     bool removeBlock(int type, const std::string& value);
+    void listenForNotifications();
 
 private:
     PGconn* conn;

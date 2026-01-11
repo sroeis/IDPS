@@ -9,61 +9,68 @@
 #include "xdp_loader.h"
 #include <sys/resource.h>
 
-int blockedip_map_fd;
-int blockedMAC_map_fd;
-int blockedport_map_fd;
-
-SignatureEngine Engine;
-std::vector<Packet> events;
-std::mutex events_mtx;
-
-
-static int handle_event(void *ctx, void *data, size_t len)
+// -------------------- Constructor / Destructor --------------------
+XdpLoader::XdpLoader(DatabaseManager& db)
+    : db_(db),
+      blockedip_map_fd_(-1),
+      blockedMAC_map_fd_(-1),
+      blockedport_map_fd_(-1) 
 {
+    // Initialize signature engine if needed
+}
+
+XdpLoader::~XdpLoader() {
+    // Cleanup if needed (detach XDP, free ring buffer)
+}
+
+
+// -------------------- Ring Buffer Callback --------------------
+int XdpLoader::handleEvent(void* ctx, void* data, size_t len) {
+    if (!ctx) return -1;
+
+    XdpLoader* self = reinterpret_cast<XdpLoader*>(ctx);
+
     if (len < sizeof(event_t)) return -1;
 
-    event_t *e = (event_t *)data;
-
-    //create the packet object
+    event_t* e = reinterpret_cast<event_t*>(data);
     Packet pkt = Packet::from_event(*e);
 
     // Optional logging for visibility
     std::cout << "Parsed packet: " << pkt.to_string() << std::endl;
 
     // Process packet through signature engine
-    Engine.Proccess(pkt);
-
+    self->engine_.Proccess(pkt);
 
     // Store event in thread-safe vector
-    std::lock_guard<std::mutex> lg(events_mtx);
-    if (events.size() >= MAX_EVENTS) events.erase(events.begin()); // or use deque/circular buffer
-    events.push_back(std::move(pkt));
+    std::lock_guard<std::mutex> lg(self->events_mtx_);
+    if (self->events_.size() >= MAX_EVENTS) self->events_.erase(self->events_.begin());
+    self->events_.push_back(std::move(pkt));
 
     return 0;
 }
 
-void Block(DatabaseManager &db)
-{
 
-    if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
+void XdpLoader::block() {
+
+    if (blockedip_map_fd_ < 0 || blockedMAC_map_fd_ < 0 || blockedport_map_fd_ < 0) {
         std::cerr << "Failed to load maps" << std::endl;
         return;
     }
 
     // get the IPs to block from the database or rules file
-    for (auto& ip : db.get_ips_to_block())
+    for (auto& ip : db_.get_ips_to_block())
     {
         uint32_t ip_net;
         inet_pton(AF_INET, ip.c_str(), &ip_net);
         uint8_t val = 1;
 
-        if (bpf_map_update_elem(blockedip_map_fd, &ip_net, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(blockedip_map_fd_, &ip_net, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
 
     // get the MACs to block from the database or rules file
-    for (auto& mac : db.get_macs_to_block()) 
+    for (auto& mac : db_.get_macs_to_block()) 
     {
         unsigned char mac_bytes[6];
         sscanf(mac.c_str(), "%hhx:%hhx:%hhx:%hhx:%hhx:%hhx",
@@ -71,17 +78,17 @@ void Block(DatabaseManager &db)
             &mac_bytes[3], &mac_bytes[4], &mac_bytes[5]);
         uint8_t val = 1;
 
-        if (bpf_map_update_elem(blockedMAC_map_fd, mac_bytes, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(blockedMAC_map_fd_, mac_bytes, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
 
     // get the ports to block from the database or rules file
-    for (const auto& port : db.get_ports_to_block()) 
+    for (const auto& port : db_.get_ports_to_block()) 
     {   
         uint16_t p = htons(port);
         uint8_t val = 1;
-        if (bpf_map_update_elem(blockedport_map_fd, &p, &val, BPF_ANY) != 0) {
+        if (bpf_map_update_elem(blockedport_map_fd_, &p, &val, BPF_ANY) != 0) {
             perror("bpf_map_update_elem");
         }
     }
@@ -92,15 +99,12 @@ void Block(DatabaseManager &db)
 //run example : UnBlock(obj, "192.168.1.20", "aa:bb:cc:dd:ee:ff", 443);
 //unblock only a mac UnBlock(obj, std::nullopt, "00:11:22:33:44:55", std::nullopt);
 //unblock only a port UnBlock(obj, std::nullopt, std::nullopt, 22);
-void UnBlock
-(
-    DatabaseManager &db,
-    std::optional<std::string> ip,
-    std::optional<std::string> mac,
-    std::optional<uint16_t> port)
+void XdpLoader::unblock(std::optional<std::string> ip,
+                        std::optional<std::string> mac,
+                        std::optional<uint16_t> port)
 {
     // TODO: delete the entries from the dataase
-    if (blockedip_map_fd < 0 || blockedMAC_map_fd < 0 || blockedport_map_fd < 0) {
+    if (blockedip_map_fd_< 0 || blockedMAC_map_fd_ < 0 || blockedport_map_fd_ < 0) {
         std::cerr << "Failed to load maps" << std::endl;
         return;
     }
@@ -113,7 +117,7 @@ void UnBlock
             std::cerr << "Invalid IP: " << *ip << std::endl;
         }else {
 
-            if (bpf_map_delete_elem(blockedip_map_fd, &addr.s_addr) != 0) 
+            if (bpf_map_delete_elem(blockedip_map_fd_, &addr.s_addr) != 0) 
             {
                 std::cerr << "Failed to delete IP from blocked_ips" << std::endl;
             } 
@@ -122,7 +126,7 @@ void UnBlock
                 std::cout << "Unblocked IP: " << *ip << std::endl;
             }
 
-            if(!db.removeBlock(BLOCK_TYPE_IP, *ip))
+            if(!db_.removeBlock(BLOCK_TYPE_IP, *ip))
             {
                 std::cerr << "Failed to remove IP from database: " << *ip << std::endl;
 
@@ -146,7 +150,7 @@ void UnBlock
         } else {
             for (int i = 0; i < 6; i++) key.addr[i] = (uint8_t)tmp[i];
 
-            if (bpf_map_delete_elem(blockedMAC_map_fd, &key) != 0) 
+            if (bpf_map_delete_elem(blockedMAC_map_fd_, &key) != 0) 
             {
                 std::cerr << "Failed to delete MAC from blocked_macs" << std::endl;
             }
@@ -154,7 +158,7 @@ void UnBlock
             {
                 std::cout << "Unblocked MAC: " << *mac << std::endl;
             }
-            if(!db.removeBlock(BLOCK_TYPE_MAC, *mac))
+            if(!db_.removeBlock(BLOCK_TYPE_MAC, *mac))
             {
                 std::cerr << "Failed to remove MAC from database: " << *mac << std::endl;
             }
@@ -169,7 +173,7 @@ void UnBlock
     {
         uint16_t p = htons(*port);
 
-        if (bpf_map_delete_elem(blockedport_map_fd, &p) != 0)
+        if (bpf_map_delete_elem(blockedport_map_fd_, &p) != 0)
         {
             std::cerr << "Failed to delete port from blocked_ports" << std::endl;
         }
@@ -177,7 +181,7 @@ void UnBlock
         {
             std::cout << "Unblocked port: " << *port << std::endl;
         }
-        if(!db.removeBlock(BLOCK_TYPE_PORT, std::to_string(*port)))
+        if(!db_.removeBlock(BLOCK_TYPE_PORT, std::to_string(*port)))
         {
             std::cerr << "Failed to remove port from database: " << *port << std::endl;
         }
@@ -188,7 +192,7 @@ void UnBlock
     }
 }
 
-std::string GetInterfaces()
+std::string XdpLoader::selectInterface()
 {
     std::vector<std::string> interfaces;
     int i=1;
@@ -214,34 +218,137 @@ std::string GetInterfaces()
     std::cin >> choice; 
     choice--;
 
+    freeifaddrs(ifaddr);
 
     if (choice >= 0 && choice < static_cast<int>(interfaces.size())) {
         std::cout << "You chose: " << interfaces[choice] << std::endl;
+        return interfaces[choice];
     } else {
         std::cout << "Invalid choice." << std::endl;
+        return "";
     }
 
-    freeifaddrs(ifaddr);
-    return interfaces[choice];
 }
-int Load(DatabaseManager &db)
+
+// -------------------- Handle DB Notifications --------------------
+void XdpLoader::handleBlacklistEvent(const char* payload) {
+    std::string msg(payload);
+
+    auto p1 = msg.find(':');
+    auto p2 = msg.find(':', p1 + 1);
+
+    std::string action = msg.substr(0, p1);        
+    std::string type   = msg.substr(p1 + 1, p2 - p1 - 1);
+    std::string value  = msg.substr(p2 + 1);
+
+    if (action == "ADD") {
+        block();
+    } else if (action == "DEL") {
+        unblock(
+            type == "ip" ? std::optional<std::string>(value) : std::nullopt,
+            type == "mac" ? std::optional<std::string>(value) : std::nullopt,
+            type == "port" ? std::optional<uint16_t>(static_cast<uint16_t>(std::stoi(value))) : std::nullopt
+        );
+    }
+}
+
+bool XdpLoader::clearMaps()
 {
-    const char *iface = GetInterfaces().c_str();// choose your interface
-    if( iface == "")
-    {
-        std::cerr << "No valid interface chosen" << std::endl;
-        return 1;
+
+    if (blockedip_map_fd_< 0 || blockedMAC_map_fd_ < 0 || blockedport_map_fd_ < 0) {
+        std::cerr << "Failed to load maps" << std::endl;
+        return false;
     }
 
-    struct bpf_object *obj;    
+    while(bpf_map_get_next_key(blockedip_map_fd_, nullptr, nullptr) == 0)
+    {
+        uint32_t key;
+        if(bpf_map_get_next_key(blockedip_map_fd_, nullptr, &key) == 0)
+        {
+            bpf_map_delete_elem(blockedip_map_fd_, &key);
+        }
+    }
+
+    while(bpf_map_get_next_key(blockedMAC_map_fd_, nullptr, nullptr) == 0)
+    {
+        mac_key_t key;
+        if(bpf_map_get_next_key(blockedMAC_map_fd_, nullptr, &key) == 0)
+        {
+            bpf_map_delete_elem(blockedMAC_map_fd_, &key);
+        }
+    }
+    
+    while(bpf_map_get_next_key(blockedport_map_fd_, nullptr, nullptr) == 0)
+    {
+        uint16_t key;
+        if(bpf_map_get_next_key(blockedport_map_fd_, nullptr, &key) == 0)
+        {
+            bpf_map_delete_elem(blockedport_map_fd_, &key);
+        }
+    }
+
+    return false;
+}
+
+void XdpLoader::listenForNotifications() {
+    PGconn* conn = db_.getConnection();
+    int sock = PQsocket(conn);
+
+    while (true) {
+        fd_set input_mask;
+        FD_ZERO(&input_mask);
+        FD_SET(sock, &input_mask);
+
+        select(sock + 1, &input_mask, nullptr, nullptr, nullptr);
+        PQconsumeInput(conn);
+
+        PGnotify* notify;
+        while ((notify = PQnotifies(conn)) != nullptr) {
+            handleBlacklistEvent(notify->extra);
+            PQfreemem(notify);
+        }
+    }
+}
+
+void XdpLoader::dbRefreshLoop()
+{
+    const std::chrono::minutes interval(10); // 10 minutes
+    bool worked = false;
+    while(!stop_thread)
+    {
+        worked = clearMaps();
+        if(worked)
+        {
+            block();
+        }
+        else
+        {
+            std::cerr << "Failed to clear maps during refresh" <<std::endl;
+        }
+        std::this_thread::sleep_for(interval);
+    }
+}
+
+int XdpLoader::load()
+{
+
+    // choose a  interface
+    const std::string iface_name = selectInterface();
+    if (iface_name.empty()) return 1;
+
+
+
+    // load BPF object and maps 
+    //handle exceptions
+    struct bpf_object *obj = nullptr;    
     try
     {
         obj = bpf_object__open_file("xdp/src/xdp_sniffer.o", NULL);
         bpf_object__load(obj);
 
-        blockedip_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ips");
-        blockedMAC_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
-        blockedport_map_fd = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
+        blockedip_map_fd_ = bpf_object__find_map_fd_by_name(obj, "blocked_ips");
+        blockedMAC_map_fd_ = bpf_object__find_map_fd_by_name(obj, "blocked_macs");
+        blockedport_map_fd_ = bpf_object__find_map_fd_by_name(obj, "blocked_ports");
     }
     catch(const std::exception& e)
     {
@@ -256,13 +363,19 @@ int Load(DatabaseManager &db)
 
 
 
-    Block(db);
+    // block IPs, MACs, Ports from database
+    block();
+
+    // start listening for DB notifications in separate thread
+    std::thread(&XdpLoader::listenForNotifications, this).detach();
+
+    std::thread(&XdpLoader::dbRefreshLoop, this).detach();
+    
     // get program
     struct bpf_program *prog = bpf_object__find_program_by_title(obj, "xdp");
-    
-    // attach to interface
-    int ifindex = if_nametoindex(iface);
 
+    // attach the program to the interface
+    int ifindex = if_nametoindex(iface_name.c_str());
     struct bpf_link *link = bpf_program__attach_xdp(prog, ifindex);
     if (!link) {
         int err = -errno;
@@ -272,15 +385,14 @@ int Load(DatabaseManager &db)
     
     // get ring buffer map
     int map_fd = bpf_object__find_map_fd_by_name(obj, "events");
-    struct ring_buffer *rb = ring_buffer__new(map_fd, handle_event, nullptr, nullptr);
+    struct ring_buffer *rb = ring_buffer__new(map_fd, XdpLoader::handleEvent, nullptr, nullptr);
 
     std::cout << "XDP sniffer running..." << std::endl;
-
-    
 
     while (true) {
         ring_buffer__poll(rb, 100);  // blocking wait
     }
+    return 0;
 }
 
 

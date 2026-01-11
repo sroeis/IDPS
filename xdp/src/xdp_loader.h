@@ -1,49 +1,69 @@
 #pragma once
+
 #ifdef __cplusplus
 #include <string>
 #include <optional>
-#include <bpf/libbpf.h>
+#include <vector>
 #include <mutex>
-#include "DatabaseManager.h"
-#include "../detection/SignatureEngine.h" 
+#include <thread>
+#include <chrono>
+#include <atomic>   
+#include <bpf/libbpf.h>
+#include "../detection/SignatureEngine.h"
 #include "Packet.h"
 #include "Event.h"
+#include "DatabaseManager.h"
 
-extern int blockedip_map_fd;
-extern int blockedMAC_map_fd;
-extern int blockedport_map_fd;
-
-extern SignatureEngine Engine;
-
-// thread-safe ring of parsed packets for later processing
-extern std::vector<Packet> events;
-extern std::mutex events_mtx;
+// Max number of stored events in memory
 static constexpr size_t MAX_EVENTS = 10000;
 
-class DatabaseManager;
-
-// ---- Structs ----
-
+std::atomic<bool> stop_thread(false);
+// Structure for MAC map key
 struct mac_key_t {
     __u8 addr[6];
 };
 
-// Called by ring buffer
-static int handle_event(void *ctx, void *data, size_t len);
+class XdpLoader {
+public:
+    // Constructor: store reference to DatabaseManager
+    XdpLoader(DatabaseManager& db);
+    ~XdpLoader();
 
-// Blocking logic
-void Block(DatabaseManager &db);
+    // Load XDP program and start sniffer loop
+    int load();
 
-// Unblock IP/MAC/port
-void UnBlock(DatabaseManager &db,
-             std::optional<std::string> ip,
-             std::optional<std::string> mac,
-             std::optional<uint16_t> port);
 
-// Interface selection
-std::string GetInterfaces();
 
-// Load XDP program and start sniffer loop
-int Load(DatabaseManager &db);
+private:
+    DatabaseManager& db_;
+    SignatureEngine engine_;
+    std::vector<Packet> events_;
+    std::mutex events_mtx_;
+
+    int blockedip_map_fd_;
+    int blockedMAC_map_fd_;
+    int blockedport_map_fd_;
+
+    // Block IPs/MACs/Ports from DB
+    void block();
+
+    // Unblock specific IP/MAC/Port
+    void unblock(std::optional<std::string> ip,
+                 std::optional<std::string> mac,
+                 std::optional<uint16_t> port);
+
+    // Listen for DB notifications (runs in separate thread)
+    void listenForNotifications();
+
+    void dbRefreshLoop();
+
+    // Helper functions
+    std::string selectInterface();
+    void handleBlacklistEvent(const char* payload);
+    bool clearMaps();
+
+    // Ring buffer callback must be static
+    static int handleEvent(void* ctx, void* data, size_t len);
+};
 
 #endif

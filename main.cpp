@@ -16,7 +16,8 @@ int main()
         return 1;
     }
     
-    Load(db);
+    XdpLoader xdpLoader(db);
+    xdpLoader.load();
 
 
     
