@@ -13,54 +13,21 @@ public:
     void Proccess(Packet& packet);
 
 private:
+
+//temporary i dont really know what to do here
     struct Signature 
     {
-        int id;
-        std::string name;
-        std::string protocol; // "TCP", "UDP", etc.
-        uint16_t dst_port;    // Destination port to match
-        int threshold_count;  // Number of events to trigger action
-        int threshold_window_seconds; // Time window in seconds
-        std::string action;   // "ALERT", "BLOCK", etc.
+      int id;
+      std::string name;
+      std::string protocol; // "TCP", "UDP", etc.
+
+      bool isEnabled;
+      std::string action;   // "ALERT" or "BLOCK" "DROP" "LOG"
+      u_int16_t src_port;    // Source port to match
+      uint16_t dst_port;    // Destination port to match
+      int threshold_count;  // Number of events to trigger action
+      int threshold_window_seconds; // Time window in seconds
     };
 
     std::vector<Signature> signatures_;
 };
-
-
-/*
-
-
-
-{
-  "id" : 0,
-  "name" : "ARP Spoofing",
-  "IsEnabled" : true,
-  "Action" : "ALERT",// or "BLOCK" "DROP" "LOG"
-  //More fields idk "
-
-}
-{
-  "id": 1,
-  "name": "SSH Brute Force",
-  "protocol": "TCP",
-  "dst_port": 22,
-  "threshold": {
-    "count": 10,
-    "window_seconds": 60
-  },
-  "action": "ALERT"
-}
-
-{
-  "id": 2,
-  "name": "UDP Flood",
-  "protocol": "UDP",
-  "threshold": {
-    "count": 1000,
-    "window_seconds": 5
-  },
-  "action": "BLOCK"
-}
-
-*/

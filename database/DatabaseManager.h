@@ -25,7 +25,6 @@ public:
     
     void addBlock(int type /* 0-ip,1-mac,2-port */, const std::string& value);
     bool removeBlock(int type, const std::string& value);
-    void listenForNotifications();
 
 private:
     PGconn* conn;

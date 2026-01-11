@@ -1,12 +1,12 @@
+#include "xdp_loader.h"
 #include <bpf/libbpf.h>
 #include <bpf/bpf.h>
 #include <iostream>
 #include <vector>
+#include <optional>
 #include <arpa/inet.h>
 #include <ifaddrs.h>
-#include <optional>
 #include <net/if.h>
-#include "xdp_loader.h"
 #include <sys/resource.h>
 
 // -------------------- Constructor / Destructor --------------------
