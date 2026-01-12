@@ -17,7 +17,7 @@
 // Max number of stored events in memory
 static constexpr size_t MAX_EVENTS = 10000;
 
-std::atomic<bool> stop_thread(false);
+extern std::atomic<bool> stop_thread;
 // Structure for MAC map key
 struct mac_key_t {
     __u8 addr[6];
@@ -59,7 +59,7 @@ private:
 
     // Helper functions
     std::string selectInterface();
-    void handleBlacklistEvent(const char* payload);
+    void handleBlacklistEvent(std::string& payload);
     bool clearMaps();
 
     // Ring buffer callback must be static

@@ -9,10 +9,10 @@ int main()
     //SendAlert("roeis239@gmail.com", "System started successfully.");
     
     
-    DatabaseManager db("host=127.0.0.1 dbname=idpsdb user=idps password=idps123");
+    DatabaseManager db("host=127.0.0.1 dbname=idpsdb user=idps password=idps123", 3);
 
-    if (!db.connect()) {
-        std::cerr << "Database connection failed, exiting\n";
+    if (!db.is_healthy()) {
+        std::cerr << "Database unreachable, exiting\n";
         return 1;
     }
     
