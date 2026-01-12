@@ -1,22 +1,73 @@
 #pragma once
+#include <postgresql/libpq-fe.h>
 #include <string>
 #include <vector>
-#include <postgresql/libpq-fe.h>
+#include <queue>
+#include <mutex>
+#include <functional>
+#include <condition_variable>
 
 #define BLOCK_TYPE_IP 0
 #define BLOCK_TYPE_MAC 1
 #define BLOCK_TYPE_PORT 2  
 
+class ConnectionPool {
+public:
+    ConnectionPool(const std::string& conn_info, size_t pool_size) 
+    {
+        for (size_t i = 0; i < pool_size; ++i) 
+        {
+            PGconn* conn = PQconnectdb(conn_info.c_str());
+
+            if (PQstatus(conn) == CONNECTION_OK) 
+            {
+                pool.push(conn);
+            } else 
+            {
+                PQfinish(conn);
+            }
+        }
+    }
+
+    // Get a connection from the pool (blocks if none available)
+    PGconn* acquire() {
+        std::unique_lock<std::mutex> lock(mutex);
+        condition.wait(lock, [this] { return !pool.empty(); });
+        
+        PGconn* conn = pool.front();
+        pool.pop();
+        return conn;
+    }
+
+    // Return the connection to the pool
+    void release(PGconn* conn) {
+        std::unique_lock<std::mutex> lock(mutex);
+        pool.push(conn);
+        lock.unlock();
+        condition.notify_one();
+    }
+
+    ~ConnectionPool() {
+        while (!pool.empty()) {
+            PQfinish(pool.front());
+            pool.pop();
+        }
+    }
+
+private:
+    std::queue<PGconn*> pool;
+    std::mutex mutex;
+    std::condition_variable condition;
+};
+
 class DatabaseManager {
 public:
-    DatabaseManager(const std::string& conninfo);
-    ~DatabaseManager();
+    DatabaseManager(const std::string& conninfo, size_t pool_size = 2);
+    ~DatabaseManager() = default;
 
-    PGconn *getConnection() { return conn; }
 
-    bool connect();
-    void disconnect();
-
+    bool is_healthy();
+    void listen(std::function<void(std::string)> callback);
     // Example query
     std::vector<std::string> get_ips_to_block();
     std::vector<std::string> get_macs_to_block();
@@ -27,6 +78,6 @@ public:
     bool removeBlock(int type, const std::string& value);
 
 private:
-    PGconn* conn;
+    std::unique_ptr<ConnectionPool> pool;
     std::string conninfo;
 };

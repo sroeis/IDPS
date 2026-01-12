@@ -9,6 +9,8 @@
 #include <net/if.h>
 #include <sys/resource.h>
 
+std::atomic<bool> stop_thread(false);
+
 // -------------------- Constructor / Destructor --------------------
 XdpLoader::XdpLoader(DatabaseManager& db)
     : db_(db),
@@ -25,7 +27,8 @@ XdpLoader::~XdpLoader() {
 
 
 // -------------------- Ring Buffer Callback --------------------
-int XdpLoader::handleEvent(void* ctx, void* data, size_t len) {
+int XdpLoader::handleEvent(void* ctx, void* data, size_t len) 
+{
     if (!ctx) return -1;
 
     XdpLoader* self = reinterpret_cast<XdpLoader*>(ctx);
@@ -231,9 +234,9 @@ std::string XdpLoader::selectInterface()
 }
 
 // -------------------- Handle DB Notifications --------------------
-void XdpLoader::handleBlacklistEvent(const char* payload) {
+void XdpLoader::handleBlacklistEvent(std::string& payload) {
     std::string msg(payload);
-
+    std::cout << "Handling blacklist event: " << msg << std::endl;
     auto p1 = msg.find(':');
     auto p2 = msg.find(':', p1 + 1);
 
@@ -287,28 +290,16 @@ bool XdpLoader::clearMaps()
         }
     }
 
-    return false;
+    return true;
 }
 
-void XdpLoader::listenForNotifications() {
-    PGconn* conn = db_.getConnection();
-    int sock = PQsocket(conn);
-
-    while (true) {
-        fd_set input_mask;
-        FD_ZERO(&input_mask);
-        FD_SET(sock, &input_mask);
-
-        select(sock + 1, &input_mask, nullptr, nullptr, nullptr);
-        PQconsumeInput(conn);
-
-        PGnotify* notify;
-        while ((notify = PQnotifies(conn)) != nullptr) {
-            handleBlacklistEvent(notify->extra);
-            PQfreemem(notify);
-        }
-    }
-}
+void XdpLoader::listenForNotifications() 
+{
+    // Passing a lambda as the callback
+    db_.listen([this](std::string payload) 
+    {
+        this->handleBlacklistEvent(payload); 
+    });}
 
 void XdpLoader::dbRefreshLoop()
 {
@@ -385,7 +376,7 @@ int XdpLoader::load()
     
     // get ring buffer map
     int map_fd = bpf_object__find_map_fd_by_name(obj, "events");
-    struct ring_buffer *rb = ring_buffer__new(map_fd, XdpLoader::handleEvent, nullptr, nullptr);
+    struct ring_buffer *rb = ring_buffer__new(map_fd, XdpLoader::handleEvent, this, nullptr);
 
     std::cout << "XDP sniffer running..." << std::endl;
 

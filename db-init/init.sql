@@ -20,12 +20,12 @@ BEGIN
     IF TG_OP = 'INSERT' THEN
         PERFORM pg_notify(
             'blacklist_update',
-            'ADD:' || NEW.type || ':' || NEW.value
+            'ADD:' || NEW.entrytype || ':' || NEW.value
         );
     ELSIF TG_OP = 'DELETE' THEN
         PERFORM pg_notify(
             'blacklist_update',
-            'DEL:' || OLD.type || ':' || OLD.value
+            'DEL:' || OLD.entrytype || ':' || OLD.value
         );
     END IF;
     RETURN NULL;

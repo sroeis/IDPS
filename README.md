@@ -108,6 +108,12 @@ make
 # or as root if needed
 sudo ./idps
 
+#open a udp connection at port 9999
+nc -u -l 9999
+
+#opens the file where the bpf_printk prints to.
+sudo cat /sys/kernel/debug/tracing/trace_pipe
+
 # Clean build artifacts
 make clean
 ```

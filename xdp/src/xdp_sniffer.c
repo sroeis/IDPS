@@ -66,8 +66,11 @@ int xdp_sniff(struct xdp_md *ctx)
     if (eth->h_proto != __constant_htons(ETH_P_IP))
     // handle arp 
         if(eth->h_proto != __constant_htons(ETH_P_ARP))
+        {
             return XDP_PASS;
-        else{
+        }
+        else
+        {
             
         }
 
@@ -80,6 +83,7 @@ int xdp_sniff(struct xdp_md *ctx)
     __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &iph->saddr);
     if (blocked_ip) {
         // drop immediately if blocked
+        bpf_printk("Dropping packet from IP: %pI4\n", &iph->saddr);
         return XDP_DROP;
     }
 

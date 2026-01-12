@@ -1,50 +1,70 @@
 #include "DatabaseManager.h"
 #include <iostream>
 
-DatabaseManager::DatabaseManager(const std::string& conninfo)
-    : conn(nullptr), conninfo(conninfo) {}
+struct ConnGuard {
+    ConnectionPool* pool;
+    PGconn* conn;
+    ConnGuard(std::unique_ptr<ConnectionPool>& p) : pool(p.get()) { conn = pool->acquire(); }
+    ~ConnGuard() { pool->release(conn); }
+};
 
-DatabaseManager::~DatabaseManager() {
-    disconnect();
+DatabaseManager::DatabaseManager(const std::string& conninfo, size_t pool_size)
+    :conninfo(conninfo), pool(std::make_unique<ConnectionPool>(conninfo, pool_size)) {}
+
+
+bool DatabaseManager::is_healthy() {
+    // Just try to acquire and release one connection to see if DB is up
+    ConnGuard guard(pool);
+    return (PQstatus(guard.conn) == CONNECTION_OK);
 }
 
-bool DatabaseManager::connect() {
-    conn = PQconnectdb(conninfo.c_str());
 
-    if (PQstatus(conn) != CONNECTION_OK) {
-        std::cerr << "DB Connection failed: " << PQerrorMessage(conn);
-        return false;
-    }
-
-    PGresult* res = PQexec(conn, "LISTEN blacklist_update");
-    if (PQresultStatus(res) != PGRES_COMMAND_OK) {
-        fprintf(stderr, "LISTEN failed: %s\n", PQerrorMessage(conn));
+void DatabaseManager::listen(std::function<void(std::string)> callback)
+{
+    
+    ConnGuard guard(pool);
+    std::cout << "Listening for notifications on DB..." << std::endl;
+    PGresult* res = PQexec(guard.conn, "LISTEN blacklist_update");
+    if (PQresultStatus(res) != PGRES_COMMAND_OK) 
+    {
+        std::cerr << "LISTEN failed: " << PQerrorMessage(guard.conn) << std::endl;
         PQclear(res);
-        exit(1);
+        return;
     }
     PQclear(res);
 
-    return true;
-}
+    int sock = PQsocket(guard.conn);
 
-void DatabaseManager::disconnect() {
-    if (conn) PQfinish(conn);
-    conn = nullptr;
+    while (true) {
+        std::cout << "Waiting for notification..." << std::endl;
+        fd_set input_mask;
+        FD_ZERO(&input_mask);
+        FD_SET(sock, &input_mask);
+
+        select(sock + 1, &input_mask, nullptr, nullptr, nullptr);
+        PQconsumeInput(guard.conn);
+
+        PGnotify* notify;
+        while ((notify = PQnotifies(guard.conn)) != nullptr) {
+            // const char*
+            std::cout << "Received notification: " << notify->extra << std::endl;
+            std::string s = notify->extra;
+            PQfreemem(notify);
+            callback(s);
+        }
+    }
+
 }
 
 std::vector<std::string> DatabaseManager::get_ips_to_block() {
     std::vector<std::string> result;
 
-    // thats just wrong 
-    const char* query = "SELECT * FROM blacklist WHERE entrytype = 'ip';";
-    /*
-    SELECT * FROM blacklist WHERE entrytype = 'ip';
-    
-    */
-    PGresult* res = PQexec(conn, query);
+    const char* query = "SELECT value FROM blacklist WHERE entrytype = 'ip';";
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, query);
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
-        std::cerr << "Query failed: " << PQerrorMessage(conn);
+        std::cerr << "Query failed(IP): " << PQerrorMessage(guard.conn);
         PQclear(res);
         return result;
     }
@@ -62,11 +82,12 @@ std::vector<std::string> DatabaseManager::get_macs_to_block()
 {
     std::vector<std::string> result;
 
-    const char* query = "SELECT * FROM blacklist WHERE entrytype = 'mac';";
-    PGresult* res = PQexec(conn, query);
+    const char* query = "SELECT value FROM blacklist WHERE entrytype = 'mac';";
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, query);
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
-        std::cerr << "Query failed: " << PQerrorMessage(conn);
+        std::cerr << "Query failed(MAC): " << PQerrorMessage(guard.conn);
         PQclear(res);
         return result;
     }
@@ -84,11 +105,12 @@ std::vector<uint16_t> DatabaseManager::get_ports_to_block()
 {
     std::vector<uint16_t> result;
 
-    const char* query = "SELECT * FROM blacklist WHERE entrytype = 'port';";
-    PGresult* res = PQexec(conn, query);
+    const char* query = "SELECT value FROM blacklist WHERE entrytype = 'port';";
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, query);
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
-        std::cerr << "Query failed: " << PQerrorMessage(conn);
+        std::cerr << "Query failed(PORT): " << PQerrorMessage(guard.conn);
         PQclear(res);
         return result;
     }
@@ -105,6 +127,7 @@ std::vector<uint16_t> DatabaseManager::get_ports_to_block()
 void DatabaseManager::addBlock(int type, const std::string &value)
 {
     std::string Stype;
+    ConnGuard guard(pool);
     switch (type)
     {
         case BLOCK_TYPE_IP:
@@ -126,7 +149,7 @@ void DatabaseManager::addBlock(int type, const std::string &value)
     paramValues[1] = value.c_str();
 
     PGresult* res = PQexecParams(
-        conn,
+        guard.conn,
         "INSERT INTO blacklist(entrytype, value) VALUES ($1, $2);",
         2,          // number of params
         nullptr,    // let postgres infer types
@@ -137,7 +160,7 @@ void DatabaseManager::addBlock(int type, const std::string &value)
     );
 
     if (PQresultStatus(res) != PGRES_COMMAND_OK) {
-        std::cerr << "Insert failed: " << PQerrorMessage(conn) << std::endl;
+        std::cerr << "Insert failed: " << PQerrorMessage(guard.conn) << std::endl;
     }
 
     PQclear(res);
@@ -147,6 +170,7 @@ void DatabaseManager::addBlock(int type, const std::string &value)
 bool DatabaseManager::removeBlock(int type, const std::string &value)
 {
     std::string Stype;
+    ConnGuard guard(pool);
     switch (type)
     {
         case BLOCK_TYPE_IP:
@@ -168,7 +192,7 @@ bool DatabaseManager::removeBlock(int type, const std::string &value)
     paramValues[1] = value.c_str();
 
     PGresult* res = PQexecParams(
-        conn,
+        guard.conn,
         "DELETE FROM blacklist WHERE entrytype = $1 AND value = $2;",
         2,          // number of params
         nullptr,    // let postgres infer types
@@ -179,7 +203,7 @@ bool DatabaseManager::removeBlock(int type, const std::string &value)
     );
 
     if (PQresultStatus(res) != PGRES_COMMAND_OK) {
-        std::cerr << "Delete failed: " << PQerrorMessage(conn) << std::endl;
+        std::cerr << "Delete failed: " << PQerrorMessage(guard.conn) << std::endl;
         PQclear(res);
         return false;
     }
