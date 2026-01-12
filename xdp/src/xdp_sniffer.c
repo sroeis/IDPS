@@ -83,7 +83,9 @@ int xdp_sniff(struct xdp_md *ctx)
     __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &iph->saddr);
     if (blocked_ip) {
         // drop immediately if blocked
-        bpf_printk("Dropping packet from IP: %pI4\n", &iph->saddr);
+        //print function that prints to sudo cat /sys/kernel/debug/tracing/trace_pipe
+
+        //bpf_printk("Dropping packet from IP: %pI4\n", &iph->saddr);
         return XDP_DROP;
     }
 

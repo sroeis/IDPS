@@ -23,7 +23,6 @@ void DatabaseManager::listen(std::function<void(std::string)> callback)
 {
     
     ConnGuard guard(pool);
-    std::cout << "Listening for notifications on DB..." << std::endl;
     PGresult* res = PQexec(guard.conn, "LISTEN blacklist_update");
     if (PQresultStatus(res) != PGRES_COMMAND_OK) 
     {
@@ -36,7 +35,6 @@ void DatabaseManager::listen(std::function<void(std::string)> callback)
     int sock = PQsocket(guard.conn);
 
     while (true) {
-        std::cout << "Waiting for notification..." << std::endl;
         fd_set input_mask;
         FD_ZERO(&input_mask);
         FD_SET(sock, &input_mask);
@@ -46,8 +44,6 @@ void DatabaseManager::listen(std::function<void(std::string)> callback)
 
         PGnotify* notify;
         while ((notify = PQnotifies(guard.conn)) != nullptr) {
-            // const char*
-            std::cout << "Received notification: " << notify->extra << std::endl;
             std::string s = notify->extra;
             PQfreemem(notify);
             callback(s);

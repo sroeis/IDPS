@@ -236,7 +236,6 @@ std::string XdpLoader::selectInterface()
 // -------------------- Handle DB Notifications --------------------
 void XdpLoader::handleBlacklistEvent(std::string& payload) {
     std::string msg(payload);
-    std::cout << "Handling blacklist event: " << msg << std::endl;
     auto p1 = msg.find(':');
     auto p2 = msg.find(':', p1 + 1);
 
