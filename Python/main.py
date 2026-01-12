@@ -1,35 +1,25 @@
-from scapy.layers.inet import IP, TCP
+from scapy.layers.inet import IP, UDP
 from scapy.sendrecv import send
-import sys
 
-def send_empty_tcp():
-    try:
-        target_ip = input("Enter target IP: ")
-        target_port = 80
+def send_udp():
+    target_ip = input("Enter target IP: ").strip()
+    target_port = 9999
 
-        print(f"\n--- Ready to send Empty TCP (SYN) to {target_ip} ---")
-        print("Type 'send packet' to execute, 'exit' to quit.\n")
+    print(f"\n--- Ready to send UDP packet to {target_ip}:{target_port} ---")
+    print("Type 'send' to send packet, 'exit' to quit.\n")
 
-        while True:
-            command = input(">> ")
+    while True:
+        command = input(">> ").strip()
 
-            if command == "send packet":
-                packet = IP(dst=target_ip) / TCP(dport=target_port, flags="S")
+        if command == "send":
+            pkt = IP(dst=target_ip) / UDP(dport=target_port, sport=12345) / b"IDPS_TEST"
+            send(pkt, verbose=False)
+            print(f"[✓] Sent UDP packet to {target_ip}:{target_port}")
 
-                send(packet, verbose=0)
-                print(f"[V] Sent empty TCP packet to {target_ip}:{target_port}")
-
-            elif command == "exit":
-                print("Bye.")
-                break
-            else:
-                print("Unknown command.")
-
-    except PermissionError:
-        print("Error: You need to run this script as Administrator/Root!")
-    except Exception as e:
-        print(f"Error: {e}")
-
+        elif command == "exit":
+            break
+        else:
+            print("Unknown command.")
 
 if __name__ == "__main__":
-    send_empty_tcp()
+    send_udp()
