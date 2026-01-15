@@ -18,7 +18,6 @@ XdpLoader::XdpLoader(DatabaseManager& db)
       blockedMAC_map_fd_(-1),
       blockedport_map_fd_(-1) 
 {
-    // Initialize signature engine if needed
 }
 
 XdpLoader::~XdpLoader() {
@@ -321,6 +320,10 @@ void XdpLoader::dbRefreshLoop()
 
 int XdpLoader::load()
 {
+
+// i want to listen to a notification from the db if the sig file is changed
+// now the question is if i can listen again if im already listening for blacklist changes
+    std::thread(SignatureEngine::LoadSignatures, &engine_).detach();
 
     // choose a  interface
     const std::string iface_name = selectInterface();

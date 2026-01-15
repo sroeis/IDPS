@@ -1,7 +1,8 @@
 #include "SignatureEngine.h"
 
-void SignatureEngine::LoadSignatures(const std::string &filepath)
+void SignatureEngine::LoadSignatures()
 {
+    
 }
 
 void SignatureEngine::Proccess(Packet &packet)
