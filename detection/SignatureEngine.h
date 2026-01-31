@@ -35,8 +35,8 @@ we just need the signature file to see if they are enabled or not and what actio
 class SignatureEngine
 {
 public:
-    void LoadSignatures();
-    void Proccess(Packet& packet);
+  void LoadSignatures();
+  void Proccess(Packet& packet);
 
 private:
   struct Signature
@@ -50,6 +50,7 @@ private:
     int threshold_window_seconds;
   };
 
+  bool DoesSignatureExist(int id);
   std::map<int  , Signature> signatures_;
 
 

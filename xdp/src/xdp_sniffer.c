@@ -63,6 +63,8 @@ int xdp_sniff(struct xdp_md *ctx)
     if ((void *)(eth + 1) > data_end)
         return XDP_PASS;
 
+    //#define ETH_P_IP	0x0800		/* Internet Protocol packet	*/
+    //#define ETH_P_ARP	0x0806	    /* Address Resolution packet */
     if (eth->h_proto != __constant_htons(ETH_P_IP))
     // handle arp 
         if(eth->h_proto != __constant_htons(ETH_P_ARP))
@@ -111,6 +113,7 @@ int xdp_sniff(struct xdp_md *ctx)
     e->protocol = iph->protocol;
     e->src_port = 0; // Initialize ports to 0
     e->dst_port = 0;
+    e->eth_type = eth->h_proto;
 
     // Parse TCP/UDP ports
     if (iph->protocol == IPPROTO_TCP) 
