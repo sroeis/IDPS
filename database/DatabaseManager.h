@@ -1,11 +1,11 @@
 #pragma once
-#include <postgresql/libpq-fe.h>
 #include <string>
 #include <vector>
 #include <queue>
 #include <mutex>
 #include <functional>
 #include <condition_variable>
+#include <postgresql/libpq-fe.h>
 
 #define BLOCK_TYPE_IP 0
 #define BLOCK_TYPE_MAC 1
@@ -76,6 +76,19 @@ public:
     
     void addBlock(int type /* 0-ip,1-mac,2-port */, const std::string& value);
     bool removeBlock(int type, const std::string& value);
+    
+    // Signature management
+    struct Signature {
+        int id;
+        std::string name;
+        std::string protocol;
+        bool is_enabled;
+        std::string action;
+        int threshold_count;
+        int threshold_window_seconds;
+    };
+    std::vector<Signature> get_signatures();
+
 
 private:
     std::unique_ptr<ConnectionPool> pool;

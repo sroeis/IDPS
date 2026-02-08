@@ -36,3 +36,31 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER blacklist_notify
 AFTER INSERT OR DELETE ON blacklist
 FOR EACH ROW EXECUTE FUNCTION notify_blacklist();
+
+
+-- Signatures table for attack detection rules
+CREATE TABLE IF NOT EXISTS signatures (
+    id INTEGER PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    protocol VARCHAR(10),  -- 'TCP', 'UDP', 'ICMP', 'ARP', or NULL for all
+    is_enabled BOOLEAN DEFAULT true,
+    action VARCHAR(20) DEFAULT 'ALERT' CHECK (action IN ('ALERT', 'BLOCK', 'DROP', 'LOG')),
+    threshold_count INTEGER DEFAULT 1,  -- Number of events to trigger action
+    threshold_window_seconds INTEGER DEFAULT 60,  -- Time window in seconds
+    created_at TIMESTAMP DEFAULT NOW(),
+    updated_at TIMESTAMP DEFAULT NOW()
+);
+
+
+-- Trigger to notify on signature changes
+CREATE OR REPLACE FUNCTION notify_signatures()
+RETURNS trigger AS $$
+BEGIN
+    PERFORM pg_notify('signature_update', 'UPDATE');
+    RETURN NULL;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER signature_notify
+AFTER INSERT OR UPDATE OR DELETE ON signatures
+FOR EACH ROW EXECUTE FUNCTION notify_signatures();

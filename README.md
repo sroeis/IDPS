@@ -25,7 +25,13 @@ sudo apt install -y nodejs npm
 sudo apt install -y libpq-dev
 ```
 
-4. **Install Visual Studio Code**
+4. **Install curl**
+
+```bash
+sudo apt install libcurl4-gnutls-dev
+```
+
+5. **Install Visual Studio Code**
 
 ```bash
 # Download and install from https://code.visualstudio.com/
@@ -33,7 +39,7 @@ sudo apt install -y libpq-dev
 code .
 ```
 
-5. **Install make**
+6. **Install make**
 
 ```bash
 sudo apt install -y make

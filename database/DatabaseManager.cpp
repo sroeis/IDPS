@@ -208,3 +208,32 @@ bool DatabaseManager::removeBlock(int type, const std::string &value)
     return true;
 }
 
+std::vector<DatabaseManager::Signature> DatabaseManager::get_signatures() {
+    std::vector<Signature> result;
+    
+    const char* query = "SELECT id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds FROM signatures;";
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, query);
+    
+    if (PQresultStatus(res) != PGRES_TUPLES_OK) {
+        std::cerr << "Query failed (signatures): " << PQerrorMessage(guard.conn);
+        PQclear(res);
+        return result;
+    }
+    
+    int rows = PQntuples(res);
+    for (int i = 0; i < rows; i++) {
+        Signature sig;
+        sig.id = std::stoi(PQgetvalue(res, i, 0));
+        sig.name = PQgetvalue(res, i, 1) ? PQgetvalue(res, i, 1) : "";
+        sig.protocol = PQgetvalue(res, i, 2) ? PQgetvalue(res, i, 2) : "";
+        sig.is_enabled = (PQgetvalue(res, i, 3)[0] == 't');  // PostgreSQL returns 't' for true
+        sig.action = PQgetvalue(res, i, 4) ? PQgetvalue(res, i, 4) : "ALERT";
+        sig.threshold_count = std::stoi(PQgetvalue(res, i, 5));
+        sig.threshold_window_seconds = std::stoi(PQgetvalue(res, i, 6));
+        result.push_back(sig);
+    }
+    
+    PQclear(res);
+    return result;
+}

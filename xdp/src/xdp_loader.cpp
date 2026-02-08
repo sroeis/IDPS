@@ -14,6 +14,8 @@ std::atomic<bool> stop_thread(false);
 // -------------------- Constructor / Destructor --------------------
 XdpLoader::XdpLoader(DatabaseManager& db)
     : db_(db),
+      engine_(db),    
+      arp_detector_(db),
       blockedip_map_fd_(-1),
       blockedMAC_map_fd_(-1),
       blockedport_map_fd_(-1) 
@@ -39,6 +41,11 @@ int XdpLoader::handleEvent(void* ctx, void* data, size_t len)
 
     // Optional logging for visibility
     std::cout << "Parsed packet: " << pkt.to_string() << std::endl;
+
+    // Process ARP packets through ARP detector
+    if (pkt.eth_type == ETH_P_ARP) {
+        self->arp_detector_.ProcessArpPacket(pkt);
+    }
 
     // Process packet through signature engine
     self->engine_.Proccess(pkt);
@@ -320,10 +327,9 @@ void XdpLoader::dbRefreshLoop()
 
 int XdpLoader::load()
 {
-
-// i want to listen to a notification from the db if the sig file is changed
-// now the question is if i can listen again if im already listening for blacklist changes
-    std::thread(SignatureEngine::LoadSignatures, &engine_).detach();
+    // Load signatures (this will be called on DB notification)
+    // For now signatures are loaded in constructor
+    // TODO: add a listener for signature updates
 
     // choose a  interface
     const std::string iface_name = selectInterface();

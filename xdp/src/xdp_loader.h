@@ -10,6 +10,7 @@
 #include <atomic>   
 #include <bpf/libbpf.h>
 #include "../detection/SignatureEngine.h"
+#include "../detection/ArpDetector.h"
 #include "Packet.h"
 #include "Event.h"
 #include "DatabaseManager.h"
@@ -37,6 +38,7 @@ public:
 private:
     DatabaseManager& db_;
     SignatureEngine engine_;
+    ArpDetector arp_detector_;
     std::vector<Packet> events_;
     std::mutex events_mtx_;
 
