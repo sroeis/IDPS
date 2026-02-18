@@ -15,7 +15,6 @@ std::atomic<bool> stop_thread(false);
 XdpLoader::XdpLoader(DatabaseManager& db)
     : db_(db),
       engine_(db),    
-      arp_detector_(db),
       blockedip_map_fd_(-1),
       blockedMAC_map_fd_(-1),
       blockedport_map_fd_(-1) 
@@ -41,11 +40,6 @@ int XdpLoader::handleEvent(void* ctx, void* data, size_t len)
 
     // Optional logging for visibility
     std::cout << "Parsed packet: " << pkt.to_string() << std::endl;
-
-    // Process ARP packets through ARP detector
-    if (pkt.eth_type == ETH_P_ARP) {
-        self->arp_detector_.ProcessArpPacket(pkt);
-    }
 
     // Process packet through signature engine
     self->engine_.Proccess(pkt);
@@ -304,7 +298,9 @@ void XdpLoader::listenForNotifications()
     db_.listen([this](std::string payload) 
     {
         this->handleBlacklistEvent(payload); 
-    });}
+    });
+
+}
 
 void XdpLoader::dbRefreshLoop()
 {

@@ -105,7 +105,7 @@ void ArpDetector::HandleArpSpoofing(const Packet& packet, const std::string& con
             db_.addBlock(BLOCK_TYPE_IP, sender_ip);  // 0 = IP block
             
             // Also block the MAC address
-            db_.addBlock(BLOCK_TYPE_MAC, sender_mac);  // 1 = MAC block
+            db_.addBlock(BLOCK_TYPE_MAC, sender_mac);  // 1 = MAC block  
             
             std::ostringstream block_msg;
             block_msg << "ARP Spoofing Block: IP " << sender_ip 

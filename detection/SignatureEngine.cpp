@@ -5,7 +5,7 @@
 #include <netinet/in.h>
 #include <arpa/inet.h>
 
-SignatureEngine::SignatureEngine(DatabaseManager& db) : db_(db) {
+SignatureEngine::SignatureEngine(DatabaseManager& db) : db_(db), arp_detector_(db){
     LoadSignatures();
 }
 
@@ -88,7 +88,9 @@ void SignatureEngine::Proccess(Packet &packet)
             case ATTACK_IP_SPOOFING:
                 DetectIpSpoofing(packet, sig);
                 break;
-            // ARP spoofing is handled by ArpDetector not here
+            case ATTACK_ARP_SPOOFING:
+                arp_detector_.ProcessArpPacket(packet);
+                break;
             default:
                 break;
         }
@@ -121,57 +123,6 @@ bool SignatureEngine::MatchProtocol(const Signature& sig, const Packet& packet) 
     }
     
     return false;
-}
-
-void SignatureEngine::DetectSynFlood(const Packet& packet, const Signature& sig) {
-    if (packet.protocol != IPPROTO_TCP) return;
-    
-    // Check if it's a SYN packet (we'd need TCP flags in Packet, but for now we'll track all TCP)
-    // SYN flood: many SYN packets from same source in short time
-    
-    std::string key = packet.src_ip;
-    RecordEvent(key);
-    
-    if (CheckThreshold(key, sig.threshold_count, sig.threshold_window_seconds)) {
-        std::ostringstream msg;
-        msg << "SYN Flood DoS detected from " << packet.src_ip 
-            << " - " << sig.threshold_count << " packets in " 
-            << sig.threshold_window_seconds << " seconds";
-        
-        TakeAction(sig, packet.src_ip, msg.str());
-    }
-}
-
-void SignatureEngine::DetectDnsHijacking(const Packet& packet, const Signature& sig) {
-    if (packet.protocol != IPPROTO_UDP) return;
-    
-    // DNS uses port 53
-    if (packet.dst_port != 53 && packet.src_port != 53) return;
-    
-    // Basic detection: suspicious DNS activity from non-standard sources
-    // This is a simplified version - real DNS hijacking detection is more complex
-    std::string key = packet.src_ip + ":dns";
-    RecordEvent(key);
-    
-    if (CheckThreshold(key, sig.threshold_count, sig.threshold_window_seconds)) {
-        std::ostringstream msg;
-        msg << "Potential DNS Hijacking detected from " << packet.src_ip;
-        
-        TakeAction(sig, packet.src_ip, msg.str());
-    }
-}
-
-void SignatureEngine::DetectIpSpoofing(const Packet& packet, const Signature& sig) {
-    // IP spoofing detection: packets from private/internal IPs that shouldn't be on external interface
-    // This is simplified - real IP spoofing detection requires knowledge of network topology
-    
-    // Check for suspicious source IPs (e.g., private IPs on public interface)
-    // For now, we'll just track and alert on unusual patterns
-    std::string key = packet.src_ip;
-    RecordEvent(key);
-    
-    // This is a placeholder - real implementation would check against known network ranges
-    // and detect when internal IPs appear from external sources
 }
 
 void SignatureEngine::TakeAction(const Signature& sig, const std::string& attacker_ip, const std::string& message) {

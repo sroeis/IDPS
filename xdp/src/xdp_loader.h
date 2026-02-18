@@ -38,7 +38,6 @@ public:
 private:
     DatabaseManager& db_;
     SignatureEngine engine_;
-    ArpDetector arp_detector_;
     std::vector<Packet> events_;
     std::mutex events_mtx_;
 
