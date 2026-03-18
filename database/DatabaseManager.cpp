@@ -19,7 +19,7 @@ bool DatabaseManager::is_healthy() {
 }
 
 
-void DatabaseManager::listen(std::function<void(std::string)> callback)
+void DatabaseManager::listen_BlackList(std::function<void(std::string)> callback)
 {
     
     ConnGuard guard(pool);
@@ -50,6 +50,37 @@ void DatabaseManager::listen(std::function<void(std::string)> callback)
         }
     }
 
+}
+
+void DatabaseManager::listen_Signatures(std::function<void(std::string)> callback)
+{
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, "LISTEN signature_update");
+    if (PQresultStatus(res) != PGRES_COMMAND_OK) 
+    {
+        std::cerr << "LISTEN failed: " << PQerrorMessage(guard.conn) << std::endl;
+        PQclear(res);
+        return;
+    }
+    PQclear(res);
+
+    int sock = PQsocket(guard.conn);
+
+    while (true) {
+        fd_set input_mask;
+        FD_ZERO(&input_mask);
+        FD_SET(sock, &input_mask);
+
+        select(sock + 1, &input_mask, nullptr, nullptr, nullptr);
+        PQconsumeInput(guard.conn);
+
+        PGnotify* notify;
+        while ((notify = PQnotifies(guard.conn)) != nullptr) {
+            std::string s = notify->extra;
+            PQfreemem(notify);
+            callback(s);
+        }
+    }
 }
 
 std::vector<std::string> DatabaseManager::get_ips_to_block() {
@@ -118,6 +149,48 @@ std::vector<uint16_t> DatabaseManager::get_ports_to_block()
 
     PQclear(res);
     return result;
+}
+
+std::string DatabaseManager::get_email_for_alerts()
+{
+    std::string result;
+
+    const char* query = "SELECT email FROM profile WHERE id = 1;";
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, query);
+
+    if (PQresultStatus(res) != PGRES_TUPLES_OK) {
+        std::cerr << "Query failed(EMAIL): " << PQerrorMessage(guard.conn);
+        PQclear(res);
+        return result;
+    }
+
+    int rows = PQntuples(res);
+    for (int i = 0; i < rows; i++) {
+        result = PQgetvalue(res, i, 0);
+    }
+
+    PQclear(res);
+    return result;
+
+
+}
+
+void DatabaseManager::update_email_for_alerts(const std::string &new_email)
+{
+
+    const char* query = "INSERT INTO profile (id, email) VALUES (1, 'user@example.com') ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email;";
+    ConnGuard guard(pool);
+    PGresult* res = PQexec(guard.conn, query);
+
+    if (PQresultStatus(res) != PGRES_TUPLES_OK) {
+        std::cerr << "Query failed(EMAIL Update): " << PQerrorMessage(guard.conn);
+        PQclear(res);
+        return;
+    }
+
+    PQclear(res);
+    return;
 }
 
 void DatabaseManager::addBlock(int type, const std::string &value)

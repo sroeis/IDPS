@@ -61,6 +61,7 @@ private:
     // Helper functions
     std::string selectInterface();
     void handleBlacklistEvent(std::string& payload);
+    void handleSignaturesEvent(std::string& payload);
     bool clearMaps();
 
     // Ring buffer callback must be static

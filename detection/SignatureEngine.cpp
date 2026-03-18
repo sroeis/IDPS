@@ -129,7 +129,7 @@ void SignatureEngine::TakeAction(const Signature& sig, const std::string& attack
     std::cout << "[SIGNATURE ENGINE] " << sig.name << ": " << message << std::endl;
     
     if (sig.action == "ALERT" || sig.action == "BLOCK") {
-        SendAlert("admin@idps.local", message);
+        SendAlert("[ALERT] " + sig.name + ": " + message, db_);
     }
     
     if (sig.action == "BLOCK" || sig.action == "DROP") {

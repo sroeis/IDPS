@@ -254,6 +254,12 @@ void XdpLoader::handleBlacklistEvent(std::string& payload) {
     }
 }
 
+void XdpLoader::handleSignaturesEvent(std::string &payload)
+{
+    // im not sure what to do maybe i can just do
+    //engine_.LoadSignatures();
+}
+
 bool XdpLoader::clearMaps()
 {
 
@@ -295,9 +301,15 @@ bool XdpLoader::clearMaps()
 void XdpLoader::listenForNotifications() 
 {
     // Passing a lambda as the callback
-    db_.listen([this](std::string payload) 
+    // need to check listen is successful here
+    db_.listen_BlackList([this](std::string payload) 
     {
         this->handleBlacklistEvent(payload); 
+    });
+
+    db_.listen_Signatures([this](std::string payload)
+    {
+        this->handleSignaturesEvent(payload);
     });
 
 }

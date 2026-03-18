@@ -5,8 +5,8 @@
 #include <vector>
 #include <cstring>
 #include <curl/curl.h>
-//SendAlert("roeis239@gmail.com", "System started successfully.");
+#include "DatabaseManager.h"
+//SendAlert("System started successfully.");
 
-// i dont think a class is needed here so just a function will do
-// maybe later we can add the class if needed
-void SendAlert(const std::string& to_mail,const std::string& alert_message);
+void SendAlert(const std::string& alert_message,DatabaseManager& db);
+

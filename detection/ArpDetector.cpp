@@ -94,7 +94,7 @@ void ArpDetector::HandleArpSpoofing(const Packet& packet, const std::string& con
         
         // Send email alert (we want to get email from config/DB)
         //SendAlert("roeis239@gmail.com", "System started successfully.");
-        SendAlert("admin@idps.local", alert_msg.str());
+        SendAlert(alert_msg.str(), db_);
         
         // Block if severe enough
         if (activity.conflict_count >= MAX_CONFLICTS_BEFORE_BLOCK) {
@@ -112,7 +112,7 @@ void ArpDetector::HandleArpSpoofing(const Packet& packet, const std::string& con
                       << " and MAC " << sender_mac 
                       << " have been blocked due to repeated ARP spoofing attempts.";
             //SendAlert("roeis239@gmail.com", "System started successfully.");
-            SendAlert("admin@idps.local", block_msg.str());
+            SendAlert(block_msg.str(), db_);
         }
     }
     

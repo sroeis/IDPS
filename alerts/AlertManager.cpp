@@ -1,8 +1,6 @@
 #include "AlertManager.h"
 #include <fstream>
 
-
-
 void load_env() {
     std::ifstream env_file(".env");
     std::string line;
@@ -48,8 +46,13 @@ static size_t payload_source(char *ptr, size_t size, size_t nmemb, void *userp) 
     return 0;
 }
 
-void SendAlert(const std::string &to_mail, const std::string &alert_message) {
+void SendAlert(const std::string &alert_message, DatabaseManager& db) {
 
+    std::string Email = db.get_email_for_alerts();
+    if (Email.empty()) {
+        std::cerr << "No email configured for alerts. Please set an email in the database." << std::endl;
+        return;
+    }
     CURL *curl;
     CURLcode res = CURLE_OK;
     struct curl_slist *recipients = NULL;
@@ -85,7 +88,7 @@ void SendAlert(const std::string &to_mail, const std::string &alert_message) {
         curl_easy_setopt(curl, CURLOPT_MAIL_FROM, env_user);
 
         // 4. Set the recipients (RCPT TO)
-        recipients = curl_slist_append(recipients, to_mail.c_str());
+        recipients = curl_slist_append(recipients, Email.c_str());
         curl_easy_setopt(curl, CURLOPT_MAIL_RCPT, recipients);
 
         // 5. Set the callback function to read the payload
@@ -117,3 +120,5 @@ void SendAlert(const std::string &to_mail, const std::string &alert_message) {
 
     return;
 }
+
+

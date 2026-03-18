@@ -67,12 +67,16 @@ public:
 
 
     bool is_healthy();
-    void listen(std::function<void(std::string)> callback);
+    void listen_BlackList(std::function<void(std::string)> callback);
+    void listen_Signatures(std::function<void(std::string)> callback);
+
     // Example query
     std::vector<std::string> get_ips_to_block();
     std::vector<std::string> get_macs_to_block();
     std::vector<uint16_t> get_ports_to_block();
 
+    std::string get_email_for_alerts();
+    void update_email_for_alerts(const std::string& new_email);
     
     void addBlock(int type /* 0-ip,1-mac,2-port */, const std::string& value);
     bool removeBlock(int type, const std::string& value);

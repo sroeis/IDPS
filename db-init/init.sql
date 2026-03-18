@@ -64,3 +64,8 @@ $$ LANGUAGE plpgsql;
 CREATE TRIGGER signature_notify
 AFTER INSERT OR UPDATE OR DELETE ON signatures
 FOR EACH ROW EXECUTE FUNCTION notify_signatures();
+
+CREATE TABLE IF NOT EXISTS profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    email TEXT NOT NULL
+);
