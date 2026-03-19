@@ -1,12 +1,14 @@
 #pragma once
 
-#include <string.h
+#include <string.h>
 #include <string>
 #include <cstdint>
 #include <cstdio>
 #include <arpa/inet.h>
 #include <cstring>
 #include <iostream>
+#include <sstream>
+#include <iomanip>
 #include "Event.h"
 
 #define ETH_P_IP  0x0800
@@ -51,7 +53,7 @@ public:
                      arp_target_ip.c_str(), arp_target_mac.c_str());
         }else{
             snprintf(buf, sizeof(buf), "%s:%u -> %s:%u proto=%u eth_type=%u src_mac=%s dst_mac=%s",
-                    src_ip.c_str(), src_port, dst_ip.c_str(), dst_port, (unsigned)protocol, eth_type);
+                    src_ip.c_str(), src_port, dst_ip.c_str(), dst_port, (unsigned)protocol, eth_type,src_mac.c_str(), dst_mac.c_str());
         }
         return std::string(buf);
     }

@@ -127,7 +127,8 @@ int xdp_sniff(struct xdp_md *ctx)
         __builtin_memcpy(&e->arp_target_ip, (void *)arp_data + 16, 4);
         
         // Check if sender IP is blocked
-        __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &e->arp_sender_ip);
+        __u32 arp_ip = e->arp_sender_ip;
+        __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &arp_ip);  
         if (blocked_ip) {
             struct dropped_event_t *d = bpf_ringbuf_reserve(
                 &dropped_events, sizeof(struct dropped_event_t), 0);
@@ -154,7 +155,8 @@ int xdp_sniff(struct xdp_md *ctx)
         return XDP_PASS;
 
     // Check IP
-    __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &iph->saddr);
+    __u32 src_ip = iph->saddr;
+    __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &src_ip);
     if (blocked_ip) {
         // drop immediately if blocked
 

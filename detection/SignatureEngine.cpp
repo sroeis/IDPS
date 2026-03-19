@@ -80,13 +80,13 @@ void SignatureEngine::Proccess(Packet &packet)
         
         switch (id) {
             case ATTACK_DOS_SYN_FLOOD:
-                DetectSynFlood(packet, sig);
+                //DetectSynFlood(packet, sig);
                 break;
             case ATTACK_DNS_HIJACKING:
-                DetectDnsHijacking(packet, sig);
+                //DetectDnsHijacking(packet, sig);
                 break;
             case ATTACK_IP_SPOOFING:
-                DetectIpSpoofing(packet, sig);
+                //DetectIpSpoofing(packet, sig);
                 break;
             case ATTACK_ARP_SPOOFING:
                 arp_detector_.ProcessArpPacket(packet);
