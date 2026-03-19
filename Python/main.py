@@ -12,7 +12,7 @@ def send_udp():
         command = input(">> ").strip()
 
         if command == "send":
-            pkt = IP(dst=target_ip) / UDP(dport=target_port, sport=12345) / b"IDPS_TEST"
+            pkt = IP(dst=target_ip) / UDP(dport=target_port, sport=12345) / b"IDPS_TEST "
             send(pkt, verbose=False)
             print(f"[✓] Sent UDP packet to {target_ip}:{target_port}")
 
