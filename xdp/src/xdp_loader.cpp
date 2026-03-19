@@ -236,7 +236,7 @@ std::string XdpLoader::selectInterface()
 
         int family = ifa->ifa_addr->sa_family;
         if (family == AF_INET || family == AF_INET6) {
-            std::cout << "Interface" << i <<": " << ifa->ifa_name << std::endl;
+            std::cout << "Interface " << i <<": " << ifa->ifa_name << std::endl;
             interfaces.push_back(ifa->ifa_name);
             i++;
         }
