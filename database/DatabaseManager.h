@@ -77,6 +77,9 @@ public:
 
     std::string get_email_for_alerts();
     void update_email_for_alerts(const std::string& new_email);
+
+    // Insert a dropped packet (minimal info) into dropped_packets
+    void addDroppedPacket(const std::string& src_ip);
     
     void addBlock(int type /* 0-ip,1-mac,2-port */, const std::string& value);
     bool removeBlock(int type, const std::string& value);

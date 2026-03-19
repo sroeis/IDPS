@@ -24,6 +24,12 @@ struct event_t {
     uint16_t arp_opcode; // ARP request = 1 , ARP reply = 2 
 };
 
+// Minimal dropped packet info (ring-buffer payload)
+struct dropped_event_t {
+    uint64_t ts_ns;    // kernel time (ns); used only for ordering/debug
+    uint32_t src_ip;  // IPv4 source in network byte order
+};
+
 #ifdef __cplusplus
 }
 #endif

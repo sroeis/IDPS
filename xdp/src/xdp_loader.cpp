@@ -8,6 +8,7 @@
 #include <ifaddrs.h>
 #include <net/if.h>
 #include <sys/resource.h>
+#include <cstring>
 
 std::atomic<bool> stop_thread(false);
 
@@ -17,7 +18,8 @@ XdpLoader::XdpLoader(DatabaseManager& db)
       engine_(db),    
       blockedip_map_fd_(-1),
       blockedMAC_map_fd_(-1),
-      blockedport_map_fd_(-1) 
+      blockedport_map_fd_(-1),
+      dropped_events_map_fd_(-1)
 {
 }
 
@@ -49,6 +51,29 @@ int XdpLoader::handleEvent(void* ctx, void* data, size_t len)
     if (self->events_.size() >= MAX_EVENTS) self->events_.erase(self->events_.begin());
     self->events_.push_back(std::move(pkt));
 
+    return 0;
+}
+
+int XdpLoader::handleDroppedEvent(void* ctx, void* data, size_t len)
+{
+    if (!ctx) return -1;
+
+    XdpLoader* self = reinterpret_cast<XdpLoader*>(ctx);
+
+    if (len < sizeof(dropped_event_t)) return -1;
+
+    const dropped_event_t* d = reinterpret_cast<dropped_event_t*>(data);
+
+    // Convert IPv4 src_ip from network byte order to presentation string.
+    in_addr addr{};
+    addr.s_addr = d->src_ip;
+    char ip_buf[INET_ADDRSTRLEN];
+    if (!inet_ntop(AF_INET, &addr, ip_buf, sizeof(ip_buf))) {
+        strncpy(ip_buf, "0.0.0.0", sizeof(ip_buf));
+        ip_buf[sizeof(ip_buf) - 1] = '\0';
+    }
+
+    self->db_.addDroppedPacket(std::string(ip_buf));
     return 0;
 }
 
@@ -256,8 +281,10 @@ void XdpLoader::handleBlacklistEvent(std::string& payload) {
 
 void XdpLoader::handleSignaturesEvent(std::string &payload)
 {
-    // im not sure what to do maybe i can just do
-    //engine_.LoadSignatures();
+    // Reload signatures from DB into the signature engine.
+    // The actual payload isn't used; the trigger fires on any change.
+    (void)payload;
+    engine_.LoadSignatures();
 }
 
 bool XdpLoader::clearMaps()
@@ -391,13 +418,17 @@ int XdpLoader::load()
     }
     
     // get ring buffer map
-    int map_fd = bpf_object__find_map_fd_by_name(obj, "events");
-    struct ring_buffer *rb = ring_buffer__new(map_fd, XdpLoader::handleEvent, this, nullptr);
+    int events_map_fd = bpf_object__find_map_fd_by_name(obj, "events");
+    dropped_events_map_fd_ = bpf_object__find_map_fd_by_name(obj, "dropped_events");
+
+    struct ring_buffer *rb_events = ring_buffer__new(events_map_fd, XdpLoader::handleEvent, this, nullptr);
+    struct ring_buffer *rb_dropped = ring_buffer__new(dropped_events_map_fd_, XdpLoader::handleDroppedEvent, this, nullptr);
 
     std::cout << "XDP sniffer running..." << std::endl;
 
     while (true) {
-        ring_buffer__poll(rb, 100);  // blocking wait
+        ring_buffer__poll(rb_events, 100);  // blocking wait (consumes events)
+        ring_buffer__poll(rb_dropped, 0);    // best-effort drain for dropped events
     }
     return 0;
 }

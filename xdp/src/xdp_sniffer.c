@@ -40,9 +40,11 @@ struct {
 } blocked_ports SEC(".maps");
 
 
-//---------------------------------------
-// dropped packets map (for future use)??
-//---------------------------------------
+// Minimal dropped packet stream to user-space
+struct {
+    __uint(type, BPF_MAP_TYPE_RINGBUF);
+    __uint(max_entries, 1 << 20);   // ~1MB
+} dropped_events SEC(".maps");
 
 
 
@@ -69,6 +71,14 @@ int xdp_sniff(struct xdp_md *ctx)
     struct mac_key_t mac_key = {};
     __builtin_memcpy(mac_key.addr, eth->h_source, 6);
     if (bpf_map_lookup_elem(&blocked_macs, &mac_key)) {
+        // We only know MAC here; keep src_ip as 0.
+        struct dropped_event_t *d = bpf_ringbuf_reserve(
+            &dropped_events, sizeof(struct dropped_event_t), 0);
+        if (d) {
+            d->ts_ns = bpf_ktime_get_ns();
+            d->src_ip = 0;
+            bpf_ringbuf_submit(d, 0);
+        }
         return XDP_DROP;
     }
 
@@ -119,6 +129,13 @@ int xdp_sniff(struct xdp_md *ctx)
         // Check if sender IP is blocked
         __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &e->arp_sender_ip);
         if (blocked_ip) {
+            struct dropped_event_t *d = bpf_ringbuf_reserve(
+                &dropped_events, sizeof(struct dropped_event_t), 0);
+            if (d) {
+                d->ts_ns = bpf_ktime_get_ns();
+                d->src_ip = e->arp_sender_ip; // already network byte order
+                bpf_ringbuf_submit(d, 0);
+            }
             bpf_ringbuf_discard(e, 0);
             return XDP_DROP;
         }
@@ -143,6 +160,13 @@ int xdp_sniff(struct xdp_md *ctx)
 
         //print function that prints to sudo cat /sys/kernel/debug/tracing/trace_pipe
         //bpf_printk("Dropping packet from IP: %pI4\n", &iph->saddr);
+        struct dropped_event_t *d = bpf_ringbuf_reserve(
+            &dropped_events, sizeof(struct dropped_event_t), 0);
+        if (d) {
+            d->ts_ns = bpf_ktime_get_ns();
+            d->src_ip = iph->saddr; // network byte order
+            bpf_ringbuf_submit(d, 0);
+        }
         return XDP_DROP;
     }
 
@@ -190,6 +214,13 @@ int xdp_sniff(struct xdp_md *ctx)
             {
                 // we could add a dropped packet into a dedicated map before we drop it so we could keep 
                 // track of those packets and display them in the gui.
+                struct dropped_event_t *d = bpf_ringbuf_reserve(
+                    &dropped_events, sizeof(struct dropped_event_t), 0);
+                if (d) {
+                    d->ts_ns = bpf_ktime_get_ns();
+                    d->src_ip = iph->saddr; // network byte order
+                    bpf_ringbuf_submit(d, 0);
+                }
                 bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
                 return XDP_DROP;
             }
@@ -216,6 +247,13 @@ int xdp_sniff(struct xdp_md *ctx)
             __u16 dport = udp->dest;
             if (bpf_map_lookup_elem(&blocked_ports, &dport))
             {
+                struct dropped_event_t *d = bpf_ringbuf_reserve(
+                    &dropped_events, sizeof(struct dropped_event_t), 0);
+                if (d) {
+                    d->ts_ns = bpf_ktime_get_ns();
+                    d->src_ip = iph->saddr; // network byte order
+                    bpf_ringbuf_submit(d, 0);
+                }
                 bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
                 return XDP_DROP;
             }

@@ -179,9 +179,23 @@ std::string DatabaseManager::get_email_for_alerts()
 void DatabaseManager::update_email_for_alerts(const std::string &new_email)
 {
 
-    const char* query = "INSERT INTO profile (id, email) VALUES (1, 'user@example.com') ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email;";
+    const char* query =
+        "INSERT INTO profile (id, email) VALUES (1, $1) "
+        "ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email;";
     ConnGuard guard(pool);
-    PGresult* res = PQexec(guard.conn, query);
+    const char* paramValues[1];
+    paramValues[0] = new_email.c_str();
+
+    PGresult* res = PQexecParams(
+        guard.conn,
+        query,
+        1,          // number of params
+        nullptr,   // let postgres infer types
+        paramValues,
+        nullptr,   // param lengths
+        nullptr,   // param formats (text)
+        0           // result format
+    );
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
         std::cerr << "Query failed(EMAIL Update): " << PQerrorMessage(guard.conn);
@@ -191,6 +205,33 @@ void DatabaseManager::update_email_for_alerts(const std::string &new_email)
 
     PQclear(res);
     return;
+}
+
+void DatabaseManager::addDroppedPacket(const std::string& src_ip)
+{
+    // Store minimal dropped packet info for UI (timestamp is set by default NOW()).
+    const char* query = "INSERT INTO dropped_packets (src_ip) VALUES ($1::inet);";
+    ConnGuard guard(pool);
+
+    const char* paramValues[1];
+    paramValues[0] = src_ip.c_str();
+
+    PGresult* res = PQexecParams(
+        guard.conn,
+        query,
+        1,          // number of params
+        nullptr,   // let postgres infer types
+        paramValues,
+        nullptr,   // param lengths (not needed for text)
+        nullptr,   // param formats (text)
+        0           // result format (text)
+    );
+
+    if (PQresultStatus(res) != PGRES_COMMAND_OK) {
+        std::cerr << "Insert failed (dropped_packets): " << PQerrorMessage(guard.conn) << std::endl;
+    }
+
+    PQclear(res);
 }
 
 void DatabaseManager::addBlock(int type, const std::string &value)

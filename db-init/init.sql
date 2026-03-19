@@ -65,6 +65,16 @@ CREATE TRIGGER signature_notify
 AFTER INSERT OR UPDATE OR DELETE ON signatures
 FOR EACH ROW EXECUTE FUNCTION notify_signatures();
 
+-- Dropped packets log for UI graph/table
+CREATE TABLE IF NOT EXISTS dropped_packets (
+    id BIGSERIAL PRIMARY KEY,
+    dropped_at TIMESTAMPTZ DEFAULT NOW(),
+    src_ip INET NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS dropped_packets_dropped_at_idx
+    ON dropped_packets (dropped_at);
+
 CREATE TABLE IF NOT EXISTS profile (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     email TEXT NOT NULL

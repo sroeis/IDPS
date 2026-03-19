@@ -44,6 +44,7 @@ private:
     int blockedip_map_fd_;
     int blockedMAC_map_fd_;
     int blockedport_map_fd_;
+    int dropped_events_map_fd_;
 
     // Block IPs/MACs/Ports from DB
     void block();
@@ -66,6 +67,7 @@ private:
 
     // Ring buffer callback must be static
     static int handleEvent(void* ctx, void* data, size_t len);
+    static int handleDroppedEvent(void* ctx, void* data, size_t len);
 };
 
 #endif
