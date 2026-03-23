@@ -10,9 +10,9 @@ SignatureEngine::SignatureEngine(DatabaseManager& db) : db_(db), arp_detector_(d
 
 void SignatureEngine::LoadSignatures() {
     std::lock_guard<std::mutex> lock(signatures_mutex_);
-    
+
     std::cout << "[SIGNATURE ENGINE] Loading signatures from database..." << std::endl;
-    
+
     // Clear existing signatures
     signatures_.clear();
 
@@ -24,6 +24,7 @@ void SignatureEngine::LoadSignatures() {
         sig.name = db_sig.name;
         sig.protocol = db_sig.protocol;
         sig.isEnabled = db_sig.is_enabled;
+        sig.useDynamicThreshold = db_sig.use_dynamic_threshold;
         sig.action = db_sig.action;
         sig.threshold_count = db_sig.threshold_count;
         sig.threshold_window_seconds = db_sig.threshold_window_seconds;
@@ -61,40 +62,46 @@ void SignatureEngine::LoadSignatures() {
         sig.threshold_window_seconds = 60;
         signatures_[sig.id] = sig;
     }
-    
+
     std::cout << "[SIGNATURE ENGINE] Loaded " << signatures_.size() << " signatures" << std::endl;
 }
 
 void SignatureEngine::Proccess(Packet& packet)
 {
-    std::lock_guard<std::mutex> lock(signatures_mutex_);
-
-    // Process each enabled signature
-    for (auto& [id, sig] : signatures_) {
-        if (!sig.isEnabled) continue;
-        
-        // Check if protocol matches
-        if (!MatchProtocol(sig, packet)) continue;
-
-        switch (id) {
-            case ATTACK_DOS_SYN_FLOOD:
-                //DetectSynFlood(packet, sig);
-                break;
-            case ATTACK_DNS_HIJACKING:
-                //DetectDnsHijacking(packet, sig);
-                break;
-            case ATTACK_IP_SPOOFING:
-                //DetectIpSpoofing(packet, sig);
-                break;
-            case ATTACK_ARP_SPOOFING:
-                arp_detector_.ProcessArpPacket(packet);
-                break;
-            default:
-                break;
+    std::optional<Signature> sig;
+    if (packet.eth_type == ETH_P_ARP)
+    {
+        {
+            std::lock_guard<std::mutex> lock(signatures_mutex_);
+            auto it = signatures_.find(ATTACK_ARP_SPOOFING);
+            if(it != signatures_.end() && it->second.isEnabled)
+            {
+                std::cout << "[SIGNATURE ENGINE] Processing ARP packet with ARP Spoofing signature" << std::endl;
+                sig = it->second;
+            }
         }
+        if(sig){arp_detector_.ProcessArpPacket(packet, sig.value());}
+    }
+    //TODO: later well implement all these attacks for now its a placeholder
+    //signatures_.find(ATTACK_IP_SPOOFING);
+    //DetectIpSpoofing(packet, sig);
+    if (packet.protocol == IPPROTO_TCP)
+    {
+        //DetectSynFlood(packet, sig);
+    }
+    if (packet.protocol == IPPROTO_UDP)
+    {
+        //DetectDnsHijacking(packet, sig);
+    }
+    if (packet.protocol == IPPROTO_ICMP)
+    {
+        //DetectICMPflood(packet, sig);
     }
 }
 
+
+//TODO: do i actually need these? i mean i send each diffrent packet to their own
+//detector and i take action etc there.
 bool SignatureEngine::DoesSignatureExist(int id)
 {
     std::lock_guard<std::mutex> lock(signatures_mutex_);
@@ -102,14 +109,7 @@ bool SignatureEngine::DoesSignatureExist(int id)
     return it != signatures_.end() && it->second.isEnabled;
 }
 
-bool SignatureEngine::MatchProtocol(const Signature& sig, const Packet& packet) {
-    if (sig.protocol.empty()) return true;
-    if (packet.eth_type == ETH_P_ARP) return sig.protocol == "ARP";
-    if (packet.protocol == IPPROTO_TCP) return sig.protocol == "TCP";
-    if (packet.protocol == IPPROTO_UDP) return sig.protocol == "UDP";
-    if (packet.protocol == IPPROTO_ICMP) return sig.protocol == "ICMP";
-    return false;
-}
+
 
 void SignatureEngine::TakeAction(
     const Signature& sig,
@@ -151,7 +151,7 @@ bool SignatureEngine::CheckThreshold(const std::string& key, int threshold_count
 
     auto now = std::chrono::steady_clock::now();
     auto window_start = now - std::chrono::seconds(window_seconds);
-    
+
     // Remove old timestamps outside the window
     tracker.timestamps.erase(
         std::remove_if(tracker.timestamps.begin(), tracker.timestamps.end(),
@@ -167,7 +167,7 @@ void SignatureEngine::RecordEvent(const std::string& key) {
     auto& tracker = event_trackers_[key];
     std::lock_guard<std::mutex> tracker_lock(tracker.mutex);
     tracker.timestamps.push_back(std::chrono::steady_clock::now());
-    
+
     // Limit size to prevent memory issues
     if (tracker.timestamps.size() > 10000) {
         tracker.timestamps.erase(tracker.timestamps.begin());

@@ -92,6 +92,7 @@ void SendAlert(const std::string &alert_message, DatabaseManager& db) {
         curl_easy_setopt(curl, CURLOPT_MAIL_RCPT, recipients);
 
         // 5. Set the callback function to read the payload
+        payload_text.push_back("Subject: IDPS Alert\n\n"); // Email subject
         payload_text.push_back(alert_message + "\r\n");
         curl_easy_setopt(curl, CURLOPT_READFUNCTION, payload_source);
         curl_easy_setopt(curl, CURLOPT_READDATA, &upload_ctx);

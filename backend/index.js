@@ -102,7 +102,7 @@ app.get('/api/signatures', async (req, res) => {
   const client = await pool.connect();
   try {
     const result = await client.query(
-      `SELECT id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds,
+      `SELECT id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds,
               created_at, updated_at
        FROM signatures
        ORDER BY CASE WHEN name = $1 THEN 0 ELSE 1 END, id DESC;`,
@@ -124,6 +124,7 @@ app.post('/api/signatures', async (req, res) => {
       name,
       protocol,
       is_enabled,
+      use_dynamic_threshold,
       action,
       threshold_count,
       threshold_window_seconds,
@@ -146,17 +147,18 @@ app.post('/api/signatures', async (req, res) => {
 
     const protocolValue = protocol && String(protocol).trim() !== '' ? String(protocol).trim() : null;
     const isEnabledValue = typeof is_enabled === 'boolean' ? is_enabled : true;
+    const useDynamicThresholdValue = typeof use_dynamic_threshold === 'boolean' ? use_dynamic_threshold : false;
 
     const nextIdRes = await client.query('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM signatures;');
     const nextId = nextIdRes.rows[0].next_id;
 
     const insertRes = await client.query(
       `INSERT INTO signatures
-          (id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds)
+          (id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds)
        VALUES
-          ($1, $2, $3, $4, $5, $6, $7)
-       RETURNING id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds;`,
-      [nextId, name, protocolValue, isEnabledValue, action, tc, tw]
+          ($1, $2, $3, $4, $5, $6, $7, $8)
+       RETURNING id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds;`,
+      [nextId, name, protocolValue, isEnabledValue, useDynamicThresholdValue, action, tc, tw]
     );
 
     res.status(201).json(insertRes.rows[0]);
@@ -176,6 +178,7 @@ app.put('/api/signatures', async (req, res) => {
       name,
       protocol,
       is_enabled,
+      use_dynamic_threshold,
       action,
       threshold_count,
       threshold_window_seconds,
@@ -198,19 +201,21 @@ app.put('/api/signatures', async (req, res) => {
 
     const protocolValue = protocol && String(protocol).trim() !== '' ? String(protocol).trim() : null;
     const isEnabledValue = typeof is_enabled === 'boolean' ? is_enabled : true;
+    const useDynamicThresholdValue = typeof use_dynamic_threshold === 'boolean' ? use_dynamic_threshold : false;
 
     const updateRes = await client.query(
       `UPDATE signatures
        SET name = $2,
            protocol = $3,
            is_enabled = $4,
-           action = $5,
-           threshold_count = $6,
-           threshold_window_seconds = $7,
+           use_dynamic_threshold = $5,
+           action = $6,
+           threshold_count = $7,
+           threshold_window_seconds = $8,
            updated_at = NOW()
        WHERE id = $1
-       RETURNING id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds;`,
-      [id, name, protocolValue, isEnabledValue, action, tc, tw]
+       RETURNING id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds;`,
+      [id, name, protocolValue, isEnabledValue, useDynamicThresholdValue, action, tc, tw]
     );
 
     if (updateRes.rowCount === 0) {

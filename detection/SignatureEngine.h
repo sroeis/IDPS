@@ -10,6 +10,7 @@
 #include "../database/DatabaseManager.h"
 #include "../xdp/src/Packet.h"
 #include "ArpDetector.h"
+#include "Signature.h"
 #include "netinet/in.h"
 
 enum AttackId
@@ -34,16 +35,7 @@ private:
     DatabaseManager& db_;
     ArpDetector arp_detector_;
 
-    struct Signature
-    {
-        int id;
-        std::string name;
-      std::string protocol;  // "TCP", "UDP", "ICMP", "ARP", or empty for all
-        bool isEnabled;
-      std::string action;    // "ALERT", "BLOCK", "DROP", "LOG"
-        int threshold_count;
-        int threshold_window_seconds;
-    };
+
 
     std::map<int, Signature> signatures_;
     std::mutex signatures_mutex_;

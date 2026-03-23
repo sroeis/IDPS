@@ -24,6 +24,7 @@ const emptySignatureForm = {
   name: '',
   protocol: '',
   is_enabled: true,
+  use_dynamic_threshold: false,
   action: 'ALERT',
   threshold_count: 1,
   threshold_window_seconds: 60,
@@ -58,6 +59,7 @@ function App() {
     () => signatures.find((sig) => sig.name === 'Traffic Spike Rate'),
     [signatures]
   );
+  const isTrafficSpikeForm = signatureForm.name === 'Traffic Spike Rate';
 
   const summaryCards = useMemo(() => {
     const recentDropCount = droppedRows.reduce((sum, row) => sum + Number(row.drop_count || 0), 0);
@@ -240,6 +242,7 @@ function App() {
       id: editingSignatureId,
       threshold_count: Number(signatureForm.threshold_count),
       threshold_window_seconds: Number(signatureForm.threshold_window_seconds),
+      use_dynamic_threshold: Boolean(signatureForm.use_dynamic_threshold),
     };
 
     const response = await fetch(`${API_BASE}/signatures`, {
@@ -264,6 +267,7 @@ function App() {
       name: signature.name,
       protocol: signature.protocol || '',
       is_enabled: signature.is_enabled,
+      use_dynamic_threshold: Boolean(signature.use_dynamic_threshold),
       action: signature.action,
       threshold_count: signature.threshold_count,
       threshold_window_seconds: signature.threshold_window_seconds,
@@ -367,8 +371,20 @@ function App() {
         <div className="topbar-meta">
           <div>
             <span className="meta-label">Spike threshold</span>
-            <strong>{trafficSpikeSignature ? `${trafficSpikeSignature.threshold_count}/min` : 'Not configured'}</strong>
-            <p className="meta-note">Auto-updated every minute to 3x average packets/minute.</p>
+            <strong>
+              {trafficSpikeSignature
+                ? trafficSpikeSignature.use_dynamic_threshold
+                  ? 'Dynamic (3x avg)'
+                  : `${trafficSpikeSignature.threshold_count}/min`
+                : 'Not configured'}
+            </strong>
+            <p className="meta-note">
+              {trafficSpikeSignature
+                ? trafficSpikeSignature.use_dynamic_threshold
+                  ? 'Dynamic mode: recalculated every minute to 3x average packets/minute.'
+                  : 'Static mode: uses the saved threshold count.'
+                : 'Traffic spike signature is not configured.'}
+            </p>
           </div>
           <div>
             <span className="meta-label">Alert email</span>
@@ -691,6 +707,23 @@ function App() {
                 />
                 Enabled
               </label>
+              {isTrafficSpikeForm ? (
+                <label className="checkbox-row">
+                  <input
+                    type="checkbox"
+                    checked={signatureForm.use_dynamic_threshold}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, use_dynamic_threshold: event.target.checked }))}
+                  />
+                  Dynamic threshold
+                </label>
+              ) : null}
+              {isTrafficSpikeForm ? (
+                <p>
+                  {signatureForm.use_dynamic_threshold
+                    ? "Threshold count is recalculated every minute to 3x average packets/minute."
+                    : "Threshold count is used as a fixed static packets-per-minute trigger."}
+                </p>
+              ) : null}
               <div className="button-row">
                 <button type="submit">{editingSignatureId ? 'Save changes' : 'Add signature'}</button>
                 {editingSignatureId ? (
@@ -706,7 +739,7 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>Active signatures</h2>
-                <p>The traffic spike threshold updates automatically every minute to 3x average packets/minute.</p>
+                <p>Traffic Spike Rate can use either a dynamic threshold or a fixed static threshold.</p>
               </div>
             </div>
             <div className="table-wrap tall">
@@ -718,6 +751,7 @@ function App() {
                     <th>Action</th>
                     <th>Threshold</th>
                     <th>Status</th>
+                    <th>Threshold mode</th>
                     <th />
                   </tr>
                 </thead>
@@ -729,8 +763,9 @@ function App() {
                         <td>{sig.name}</td>
                         <td>{sig.protocol || 'ALL'}</td>
                         <td>{sig.action}</td>
-                        <td>{sig.threshold_count} / {sig.threshold_window_seconds}s</td>
+                        <td>{sig.name === 'Traffic Spike Rate' && sig.use_dynamic_threshold ? `Dynamic / ${sig.threshold_window_seconds}s` : `${sig.threshold_count} / ${sig.threshold_window_seconds}s`}</td>
                         <td>{sig.is_enabled ? 'Enabled' : 'Disabled'}</td>
+                        <td>{sig.name === 'Traffic Spike Rate' ? (sig.use_dynamic_threshold ? 'Dynamic' : 'Static') : 'N/A'}</td>
                         <td>
                           <div className="inline-actions">
                             <button type="button" className="secondary-button" onClick={() => startSignatureEdit(sig)}>

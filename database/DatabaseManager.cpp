@@ -475,7 +475,7 @@ bool DatabaseManager::removeBlock(int type, const std::string& value)
 std::vector<DatabaseManager::Signature> DatabaseManager::get_signatures() {
     std::vector<Signature> result;
     ConnGuard guard(pool);
-    PGresult* res = PQexec(guard.conn, "SELECT id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds FROM signatures;");
+    PGresult* res = PQexec(guard.conn, "SELECT id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds FROM signatures;");
 
     if (PQresultStatus(res) != PGRES_TUPLES_OK) {
         std::cerr << "Query failed (signatures): " << PQerrorMessage(guard.conn);
@@ -490,9 +490,10 @@ std::vector<DatabaseManager::Signature> DatabaseManager::get_signatures() {
         sig.name = PQgetvalue(res, i, 1) ? PQgetvalue(res, i, 1) : "";
         sig.protocol = PQgetisnull(res, i, 2) ? "" : PQgetvalue(res, i, 2);
         sig.is_enabled = (PQgetvalue(res, i, 3)[0] == 't');
-        sig.action = PQgetvalue(res, i, 4) ? PQgetvalue(res, i, 4) : "ALERT";
-        sig.threshold_count = std::stoi(PQgetvalue(res, i, 5));
-        sig.threshold_window_seconds = std::stoi(PQgetvalue(res, i, 6));
+        sig.use_dynamic_threshold = (PQgetvalue(res, i, 4)[0] == 't');
+        sig.action = PQgetvalue(res, i, 5) ? PQgetvalue(res, i, 5) : "ALERT";
+        sig.threshold_count = std::stoi(PQgetvalue(res, i, 6));
+        sig.threshold_window_seconds = std::stoi(PQgetvalue(res, i, 7));
         result.push_back(sig);
     }
 
@@ -506,7 +507,7 @@ std::optional<DatabaseManager::Signature> DatabaseManager::get_traffic_spike_sig
     const char* paramValues[1] = { TRAFFIC_SPIKE_SIGNATURE_NAME };
     PGresult* res = PQexecParams(
         guard.conn,
-        "SELECT id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds "
+        "SELECT id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds "
         "FROM signatures WHERE name = $1 LIMIT 1;",
         1,
         nullptr,
@@ -532,9 +533,10 @@ std::optional<DatabaseManager::Signature> DatabaseManager::get_traffic_spike_sig
     sig.name = PQgetvalue(res, 0, 1) ? PQgetvalue(res, 0, 1) : "";
     sig.protocol = PQgetisnull(res, 0, 2) ? "" : PQgetvalue(res, 0, 2);
     sig.is_enabled = (PQgetvalue(res, 0, 3)[0] == 't');
-    sig.action = PQgetvalue(res, 0, 4) ? PQgetvalue(res, 0, 4) : "ALERT";
-    sig.threshold_count = std::stoi(PQgetvalue(res, 0, 5));
-    sig.threshold_window_seconds = std::stoi(PQgetvalue(res, 0, 6));
+    sig.use_dynamic_threshold = (PQgetvalue(res, 0, 4)[0] == 't');
+    sig.action = PQgetvalue(res, 0, 5) ? PQgetvalue(res, 0, 5) : "ALERT";
+    sig.threshold_count = std::stoi(PQgetvalue(res, 0, 6));
+    sig.threshold_window_seconds = std::stoi(PQgetvalue(res, 0, 7));
 
     PQclear(res);
     return sig;
@@ -575,28 +577,5 @@ int DatabaseManager::refresh_traffic_spike_threshold(int multiplier)
     }
 
     const double average = get_average_packets_per_minute();
-    const int threshold = std::max(1, static_cast<int>(average * multiplier));
-
-    ConnGuard guard(pool);
-    const std::string threshold_str = std::to_string(threshold);
-    const char* paramValues[2] = { threshold_str.c_str(), TRAFFIC_SPIKE_SIGNATURE_NAME };
-    PGresult* res = PQexecParams(
-        guard.conn,
-        "UPDATE signatures SET threshold_count = $1::integer, updated_at = NOW() WHERE name = $2;",
-        2,
-        nullptr,
-        paramValues,
-        nullptr,
-        nullptr,
-        0
-    );
-
-    if (PQresultStatus(res) != PGRES_COMMAND_OK) {
-        std::cerr << "Update failed (traffic_spike_threshold): " << PQerrorMessage(guard.conn) << std::endl;
-        PQclear(res);
-        return 0;
-    }
-
-    PQclear(res);
-    return threshold;
+    return std::max(1, static_cast<int>(average * multiplier));
 }

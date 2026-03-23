@@ -42,6 +42,7 @@ CREATE TABLE IF NOT EXISTS signatures (
     name VARCHAR(100) NOT NULL,
     protocol VARCHAR(10),  -- 'TCP', 'UDP', 'ICMP', 'ARP', or NULL for all
     is_enabled BOOLEAN DEFAULT true,
+    use_dynamic_threshold BOOLEAN DEFAULT false,
     action VARCHAR(20) DEFAULT 'ALERT' CHECK (action IN ('ALERT', 'BLOCK', 'DROP', 'LOG')),
     threshold_count INTEGER DEFAULT 1,  -- Number of events to trigger action
     threshold_window_seconds INTEGER DEFAULT 60,  -- Time window in seconds
@@ -49,8 +50,11 @@ CREATE TABLE IF NOT EXISTS signatures (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
-INSERT INTO signatures (id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds)
-SELECT 7, 'Traffic Spike Rate', NULL, true, 'ALERT', 2000, 60
+ALTER TABLE signatures
+ADD COLUMN IF NOT EXISTS use_dynamic_threshold BOOLEAN DEFAULT false;
+
+INSERT INTO signatures (id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds)
+SELECT 7, 'Traffic Spike Rate', NULL, true, true, 'ALERT', 2000, 60
 WHERE NOT EXISTS (
     SELECT 1 FROM signatures WHERE id = 7 OR name = 'Traffic Spike Rate'
 );

@@ -9,6 +9,7 @@
 #include <iostream>
 #include <sstream>
 #include <iomanip>
+#include <netinet/in.h>
 #include "Event.h"
 
 #define ETH_P_IP  0x0800
@@ -44,6 +45,19 @@ public:
         arp_sender_mac(arp_sender_mac_val), arp_target_mac(arp_target_mac_val), arp_opcode(arp_opcode_val),
         src_mac(s_mac), dst_mac(d_mac) {}
 
+    static const char* protocol_to_string(uint8_t proto) {
+        switch (proto) {
+            case IPPROTO_TCP:
+                return "TCP";
+            case IPPROTO_UDP:
+                return "UDP";
+            case IPPROTO_ICMP:
+                return "ICMP";
+            default:
+                return nullptr;
+        }
+    }
+
     std::string to_string() const {
         char buf[512];
         if(eth_type == ETH_P_ARP)
@@ -52,8 +66,14 @@ public:
                      arp_opcode, arp_sender_ip.c_str(), arp_sender_mac.c_str(), 
                      arp_target_ip.c_str(), arp_target_mac.c_str());
         }else{
-            snprintf(buf, sizeof(buf), "%s:%u -> %s:%u proto=%u eth_type=%u src_mac=%s dst_mac=%s",
-                    src_ip.c_str(), src_port, dst_ip.c_str(), dst_port, (unsigned)protocol, eth_type,src_mac.c_str(), dst_mac.c_str());
+            const char* protocol_name = protocol_to_string(protocol);
+            if (protocol_name) {
+                snprintf(buf, sizeof(buf), "%s:%u -> %s:%u proto=%s eth_type=%u src_mac=%s dst_mac=%s",
+                        src_ip.c_str(), src_port, dst_ip.c_str(), dst_port, protocol_name, eth_type, src_mac.c_str(), dst_mac.c_str());
+            } else {
+                snprintf(buf, sizeof(buf), "%s:%u -> %s:%u proto=%u eth_type=%u src_mac=%s dst_mac=%s",
+                        src_ip.c_str(), src_port, dst_ip.c_str(), dst_port, (unsigned)protocol, eth_type, src_mac.c_str(), dst_mac.c_str());
+            }
         }
         return std::string(buf);
     }

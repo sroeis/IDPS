@@ -67,6 +67,7 @@ public:
         std::string name;
         std::string protocol;
         bool is_enabled;
+        bool use_dynamic_threshold = false;
         std::string action;
         int threshold_count;
         int threshold_window_seconds;

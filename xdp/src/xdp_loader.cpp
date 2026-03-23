@@ -88,30 +88,40 @@ void XdpLoader::flushPacketBucketsLocked()
         total_packets += count;
     }
 
-    const int dynamic_threshold = db_.refresh_traffic_spike_threshold(3);
     auto spike_signature = db_.get_traffic_spike_signature();
-    if (spike_signature && spike_signature->is_enabled && dynamic_threshold > 0 && total_packets > dynamic_threshold) {
-        const std::string message =
-            "Traffic spike detected: current minute reached " + std::to_string(total_packets) +
-            " packets, threshold is " + std::to_string(dynamic_threshold) + " (3x average packets/minute).";
+    if (spike_signature && spike_signature->is_enabled) {
+        const int threshold = spike_signature->use_dynamic_threshold
+            ? db_.refresh_traffic_spike_threshold(3)
+            : spike_signature->threshold_count;
 
-        const long long alert_id = db_.createAlert(
-            "TRAFFIC_SPIKE",
-            message,
-            spike_signature->id,
-            std::nullopt,
-            std::nullopt,
-            current_packet_bucket_start_,
-            total_packets);
+        if (threshold > 0 && total_packets > threshold) {
+            const std::string threshold_description = spike_signature->use_dynamic_threshold
+                ? std::to_string(threshold) + " (3x average packets/minute)"
+                : std::to_string(threshold) + " (static threshold)";
+            const std::string message =
+                "Traffic spike detected: current minute reached " + std::to_string(total_packets) +
+                " packets, threshold is " + threshold_description + ".";
 
-        DatabaseManager::LogContext context;
-        if (alert_id > 0) {
-            context.alert_id = alert_id;
-        }
-        db_.createLog("ALERT_EMITTED", message, context);
+            const long long alert_id = db_.createAlert(
+                "TRAFFIC_SPIKE",
+                message,
+                spike_signature->id,
+                std::nullopt,
+                std::nullopt,
+                current_packet_bucket_start_,
+                total_packets);
 
-        if (spike_signature->action == "ALERT" || spike_signature->action == "BLOCK" || spike_signature->action == "DROP") {
-            SendAlert("[ALERT] Traffic Spike Rate: " + message, db_);
+            DatabaseManager::LogContext context;
+            if (alert_id > 0) {
+                context.alert_id = alert_id;
+            }
+            db_.createLog("ALERT_EMITTED", message, context);
+
+            if (spike_signature->action == "ALERT" || spike_signature->action == "BLOCK" || spike_signature->action == "DROP")
+            {
+                std::string alert_msg = "[ALERT] Traffic Spike Rate: " + message;
+                SendAlert(alert_msg, db_);
+            }
         }
     }
 
@@ -439,7 +449,7 @@ int XdpLoader::load()
     const std::string iface_name = selectInterface();
     if (iface_name.empty()) return 1;
 
-    // load BPF object and maps 
+    // load BPF object and maps
     //handle exceptions
     struct bpf_object* obj = nullptr;
     try {
