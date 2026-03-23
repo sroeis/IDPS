@@ -1,647 +1,837 @@
-import React, { useState, useEffect } from 'react';
-import { LineChart, Line, XAxis, YAxis, Tooltip, ResponsiveContainer } from 'recharts';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  CartesianGrid,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import './App.css';
 
+const API_BASE = 'http://localhost:3001/api';
+const SERIES_MINUTES = 60;
+const DROPPED_LIMIT = 12;
+const TAB_ITEMS = [
+  { id: 'overview', label: 'Overview' },
+  { id: 'controls', label: 'Controls' },
+  { id: 'signatures', label: 'Signatures' },
+  { id: 'activity', label: 'Alerts & Logs' },
+];
 
+const emptySignatureForm = {
+  name: '',
+  protocol: '',
+  is_enabled: true,
+  action: 'ALERT',
+  threshold_count: 1,
+  threshold_window_seconds: 60,
+};
 
 function App() {
-  const [rows, setRows] = useState([]);
+  const [activeTab, setActiveTab] = useState('overview');
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [error, setError] = useState('');
 
-  // Signatures UI state
+  const [rows, setRows] = useState([]);
   const [signatures, setSignatures] = useState([]);
-  const [signaturesLoading, setSignaturesLoading] = useState(true);
-  const [signatureForm, setSignatureForm] = useState({
-    name: '',
-    protocol: '', // empty string => match all
-    is_enabled: true,
-    action: 'ALERT',
-    threshold_count: 1,
-    threshold_window_seconds: 60,
-  });
+  const [signatureForm, setSignatureForm] = useState(emptySignatureForm);
+  const [editingSignatureId, setEditingSignatureId] = useState(null);
 
-  // Profile email UI state
-  const [email, setEmail] = useState('');
-  const [emailLoading, setEmailLoading] = useState(true);
+  const [savedEmail, setSavedEmail] = useState('');
+  const [emailDraft, setEmailDraft] = useState('');
+  const [emailDirty, setEmailDirty] = useState(false);
+  const [savingEmail, setSavingEmail] = useState(false);
 
-  // Dropped packets UI state
   const [droppedRows, setDroppedRows] = useState([]);
-  const [droppedRowsLoading, setDroppedRowsLoading] = useState(true);
-  const [droppedOffset, setDroppedOffset] = useState(0);
-  const droppedLimit = 200;
-
   const [droppedSeries, setDroppedSeries] = useState([]);
-  const [droppedSeriesLoading, setDroppedSeriesLoading] = useState(true);
-  const seriesMinutes = 60;
+  const [packetSeries, setPacketSeries] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [logs, setLogs] = useState([]);
 
-  // NEW STATE
-  const [type, setType] = useState('');
+  const [type, setType] = useState('ip');
   const [value, setValue] = useState('');
+  const [droppedOffset, setDroppedOffset] = useState(0);
 
-  const fetchData = () => {
-    setLoading(true);
-    fetch('http://localhost:3001/api/blacklist')
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(data => {
-        setRows(data);
-        setLoading(false);
-      })
-      .catch(err => {
-        setError(err.message);
-        setLoading(false);
-      });
+  const trafficSpikeSignature = useMemo(
+    () => signatures.find((sig) => sig.name === 'Traffic Spike Rate'),
+    [signatures]
+  );
+
+  const summaryCards = useMemo(() => {
+    const recentDropCount = droppedRows.reduce((sum, row) => sum + Number(row.drop_count || 0), 0);
+    const latestPacketCount = packetSeries.at(-1)?.count || 0;
+    return [
+      { label: 'Active blocks', value: rows.length, hint: 'IP / MAC / port blacklist entries' },
+      { label: 'Recent dropped', value: recentDropCount, hint: 'Sum of visible drop buckets' },
+      { label: 'Latest packets/min', value: latestPacketCount, hint: 'Most recent overall traffic bucket' },
+      { label: 'Recent alerts', value: alerts.length, hint: 'Latest persisted alert events' },
+    ];
+  }, [alerts.length, droppedRows, packetSeries, rows.length]);
+
+  const fetchJson = async (pathValue) => {
+    const response = await fetch(`${API_BASE}${pathValue}`);
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return response.json();
   };
 
-  const fetchSignatures = () => {
-    setSignaturesLoading(true);
-    fetch('http://localhost:3001/api/signatures')
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(data => {
-        setSignatures(data);
-        setSignaturesLoading(false);
-      })
-      .catch(err => {
-        console.error('Failed to fetch signatures:', err);
-        setSignaturesLoading(false);
-      });
-  };
+  const loadDashboard = async (showLoader = false) => {
+    if (showLoader) {
+      setLoading(true);
+      setError('');
+    }
 
-  const fetchEmail = () => {
-    setEmailLoading(true);
-    fetch('http://localhost:3001/api/profile/email')
-      .then(res => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then(data => {
-        setEmail(data.email || '');
-        setEmailLoading(false);
-      })
-      .catch(err => {
-        console.error('Failed to fetch email:', err);
-        setEmailLoading(false);
-      });
-  };
+    try {
+      const [
+        blacklistData,
+        signaturesData,
+        emailData,
+        droppedRowsData,
+        droppedSeriesData,
+        packetSeriesData,
+        alertsData,
+        logsData,
+      ] = await Promise.all([
+        fetchJson('/blacklist'),
+        fetchJson('/signatures'),
+        fetchJson('/profile/email').catch(() => ({ email: '' })),
+        fetchJson(`/dropped-packets?limit=${DROPPED_LIMIT}&offset=0`),
+        fetchJson(`/dropped-packets/series?minutes=${SERIES_MINUTES}`),
+        fetchJson(`/packet-stats/series?minutes=${SERIES_MINUTES}`),
+        fetchJson('/alerts?limit=8'),
+        fetchJson('/logs?limit=10'),
+      ]);
 
-  const fetchDroppedRows = (offsetToFetch) => {
-    setDroppedRowsLoading(true);
-    fetch(`http://localhost:3001/api/dropped-packets?limit=${droppedLimit}&offset=${offsetToFetch}`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        setDroppedRows((prev) => (offsetToFetch === 0 ? data : [...prev, ...data]));
-        setDroppedRowsLoading(false);
-      })
-      .catch((err) => {
-        console.error('Failed to fetch dropped rows:', err);
-        setDroppedRowsLoading(false);
-      });
-  };
-
-  const fetchDroppedSeries = () => {
-    setDroppedSeriesLoading(true);
-    fetch(`http://localhost:3001/api/dropped-packets/series?minutes=${seriesMinutes}&bucket=minute`)
-      .then((res) => {
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        return res.json();
-      })
-      .then((data) => {
-        setDroppedSeries(data || []);
-        setDroppedSeriesLoading(false);
-      })
-      .catch((err) => {
-        console.error('Failed to fetch dropped series:', err);
-        setDroppedSeriesLoading(false);
-      });
+      setRows(blacklistData);
+      setSignatures(signaturesData);
+      setSavedEmail(emailData.email || '');
+      if (!emailDirty) {
+        setEmailDraft(emailData.email || '');
+      }
+      setDroppedRows(droppedRowsData);
+      setDroppedSeries(droppedSeriesData);
+      setPacketSeries(packetSeriesData);
+      setAlerts(alertsData);
+      setLogs(logsData);
+      setDroppedOffset(0);
+    } catch (err) {
+      setError(err.message || 'Failed to load dashboard');
+    } finally {
+      if (showLoader) setLoading(false);
+    }
   };
 
   useEffect(() => {
-    fetchData();
-    fetchSignatures();
-    fetchEmail();
-    fetchDroppedSeries();
-    fetchDroppedRows(0);
-
-    const intervalId = setInterval(() => {
-      fetchDroppedSeries();
-    }, 5000);
-
+    loadDashboard(true);
+    const intervalId = setInterval(() => loadDashboard(false), 5000);
     return () => clearInterval(intervalId);
-  }, []);
+  }, [emailDirty]);
 
+  const resetSignatureForm = () => {
+    setSignatureForm(emptySignatureForm);
+    setEditingSignatureId(null);
+  };
 
-  const validateInput = () =>
-  {
+  const loadMoreDropped = async () => {
+    const nextOffset = droppedOffset + DROPPED_LIMIT;
+    try {
+      const moreRows = await fetchJson(`/dropped-packets?limit=${DROPPED_LIMIT}&offset=${nextOffset}`);
+      setDroppedRows((prev) => [...prev, ...moreRows]);
+      setDroppedOffset(nextOffset);
+    } catch (err) {
+      setError(err.message || 'Failed to load more dropped packets');
+    }
+  };
+
+  const validateInput = () => {
     if (!type || !value) {
-      alert('Please choose a type and enter a value');
+      window.alert('Please choose a type and enter a value');
       return false;
     }
 
     switch (type) {
       case 'ip':
-        if (!/^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(value))
-        {
-          alert('Invalid IP address format');
+        if (!/^((25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)$/.test(value)) {
+          window.alert('Invalid IP address format');
           return false;
         }
         break;
-        
       case 'mac':
-        
-        if (!/^([0-9A-Fa-f]{2}:){5}([0-9A-Fa-f]{2})$/.test(value))
-        {
-          alert('Invalid MAC address format');
+        if (!/^([0-9A-Fa-f]{2}:){5}([0-9A-Fa-f]{2})$/.test(value)) {
+          window.alert('Invalid MAC address format');
           return false;
         }
         break;
-        
-      case 'port':
-
-        if (!/^\d+$/.test(value)) {
-          alert('Port must be a number between 1 and 65535');
-          return false;
-        }
-
+      case 'port': {
         const portNum = Number(value);
-        if (portNum < 1 || portNum > 65535) {
-          alert('Port must be a number between 1 and 65535');
+        if (!/^\d+$/.test(value) || portNum < 1 || portNum > 65535) {
+          window.alert('Port must be a number between 1 and 65535');
           return false;
         }
+        break;
+      }
+      default:
         break;
     }
 
     return true;
-  }
-  const handleDelete = async () => 
-  {
-    if (!type || !value) {
-      alert('Please choose a type and enter a value');
-      return;
-
-    }
-    if (validateInput())
-    {
-      const res = await fetch('http://localhost:3001/api/delete-from-blacklist', 
-      {
-        method: 'DELETE',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ type, value }),
-      });
-
-      if (res.status === 404) 
-      {
-        alert('Entry not found');
-        return;
-      }
-
-      if (!res.ok) 
-      {
-        alert('Failed to delete entry');
-        return;
-      }
-
-      // Remove locally
-      setRows(rows.filter(
-        row => !(row.entrytype === type && row.value === value)
-      ));
-
-      setType('');
-      setValue('');
-    }
-
-  
   };
 
-  const deleteAll = async () => 
-  {
-    const res = await fetch('http://localhost:3001/api/delete-all-blacklist', 
-    {
-      method: 'DELETE',
-    });
+  const handleSubmit = async (event) => {
+    event.preventDefault();
+    if (!validateInput()) return;
 
-    fetchData();
-  }
-  const handleSubmit = async (e) => 
-  {
-    e.preventDefault();
-
-    if (!type || !value) {
-      alert('Please choose a type and enter a value');
-      return;
-    }
-    if (validateInput())
-    {
-      const res = await fetch('http://localhost:3001/api/add-to-blacklist', 
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ type, value }),
-      });
-
-      if (!res.ok) 
-      {
-        let message = 'Unknown error';
-        try {
-          const data = await res.json();
-          message = data.error || message;
-        } catch {
-          // response wasn't JSON
-        }        
-        alert('Failed to insert ' + message);
-        return;
-      }
-
-      fetchData();
-    }
-
-    
-  };
-
-  // -----------------------
-  // Signatures handlers
-  // -----------------------
-
-  const addSignature = async (e) => {
-    e.preventDefault();
-
-    const {
-      name,
-      protocol,
-      is_enabled,
-      action,
-      threshold_count,
-      threshold_window_seconds,
-    } = signatureForm;
-
-    if (!name || !action) {
-      alert('Signature name and action are required.');
-      return;
-    }
-
-    const res = await fetch('http://localhost:3001/api/signatures', {
+    const response = await fetch(`${API_BASE}/add-to-blacklist`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        name,
-        protocol, // backend converts '' to NULL
-        is_enabled,
-        action,
-        threshold_count: Number(threshold_count),
-        threshold_window_seconds: Number(threshold_window_seconds),
-      }),
+      body: JSON.stringify({ type, value }),
     });
 
-    if (!res.ok) {
-      let message = 'Unknown error';
-      try {
-        const data = await res.json();
-        message = data.error || message;
-      } catch {
-        // ignore
-      }
-      alert('Failed to insert signature: ' + message);
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(`Failed to insert ${data.error || 'entry'}`);
       return;
     }
 
-    setSignatureForm({
-      name: '',
-      protocol: '',
-      is_enabled: true,
-      action: 'ALERT',
-      threshold_count: 1,
-      threshold_window_seconds: 60,
+    setValue('');
+    loadDashboard(false);
+  };
+
+  const handleDelete = async () => {
+    if (!validateInput()) return;
+
+    const response = await fetch(`${API_BASE}/delete-from-blacklist`, {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ type, value }),
     });
-    fetchSignatures();
+
+    if (response.status === 404) {
+      window.alert('Entry not found');
+      return;
+    }
+
+    if (!response.ok) {
+      window.alert('Failed to delete entry');
+      return;
+    }
+
+    setValue('');
+    loadDashboard(false);
+  };
+
+  const deleteAll = async () => {
+    const response = await fetch(`${API_BASE}/delete-all-blacklist`, { method: 'DELETE' });
+    if (!response.ok) {
+      window.alert('Failed to delete blacklist entries');
+      return;
+    }
+    loadDashboard(false);
+  };
+
+  const submitSignature = async (event) => {
+    event.preventDefault();
+    const method = editingSignatureId ? 'PUT' : 'POST';
+    const payload = {
+      ...signatureForm,
+      id: editingSignatureId,
+      threshold_count: Number(signatureForm.threshold_count),
+      threshold_window_seconds: Number(signatureForm.threshold_window_seconds),
+    };
+
+    const response = await fetch(`${API_BASE}/signatures`, {
+      method,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(`${editingSignatureId ? 'Failed to update' : 'Failed to insert'} signature: ${data.error || 'unknown error'}`);
+      return;
+    }
+
+    resetSignatureForm();
+    loadDashboard(false);
+  };
+
+  const startSignatureEdit = (signature) => {
+    setEditingSignatureId(signature.id);
+    setSignatureForm({
+      name: signature.name,
+      protocol: signature.protocol || '',
+      is_enabled: signature.is_enabled,
+      action: signature.action,
+      threshold_count: signature.threshold_count,
+      threshold_window_seconds: signature.threshold_window_seconds,
+    });
   };
 
   const deleteSignature = async (id) => {
-    const res = await fetch('http://localhost:3001/api/signatures', {
+    const response = await fetch(`${API_BASE}/signatures`, {
       method: 'DELETE',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ id }),
     });
 
-    if (!res.ok) {
-      alert('Failed to delete signature');
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(data.error || 'Failed to delete signature');
       return;
     }
-    fetchSignatures();
-  };
 
-  // -----------------------
-  // Email handlers
-  // -----------------------
+    if (editingSignatureId === id) {
+      resetSignatureForm();
+    }
+    loadDashboard(false);
+  };
 
   const saveEmail = async () => {
-    const trimmed = String(email).trim();
+    const trimmed = String(emailDraft).trim();
     if (!trimmed) {
-      alert('Email cannot be empty');
+      window.alert('Email cannot be empty');
       return;
     }
 
-    const res = await fetch('http://localhost:3001/api/profile/email', {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: trimmed }),
-    });
+    setSavingEmail(true);
+    try {
+      const response = await fetch(`${API_BASE}/profile/email`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: trimmed }),
+      });
 
-    if (!res.ok) {
-      alert('Failed to save email');
-      return;
+      if (!response.ok) {
+        window.alert('Failed to save email');
+        return;
+      }
+
+      setSavedEmail(trimmed);
+      setEmailDraft(trimmed);
+      setEmailDirty(false);
+      loadDashboard(false);
+    } finally {
+      setSavingEmail(false);
     }
-
-    alert('Email saved');
-    fetchEmail();
   };
 
-  const loadMoreDropped = () => {
-    const nextOffset = droppedOffset + droppedLimit;
-    setDroppedOffset(nextOffset);
-    fetchDroppedRows(nextOffset);
+  const removeEmail = async () => {
+    setSavingEmail(true);
+    try {
+      const response = await fetch(`${API_BASE}/profile/email`, { method: 'DELETE' });
+      if (!response.ok) {
+        window.alert('Failed to remove email');
+        return;
+      }
+
+      setSavedEmail('');
+      setEmailDraft('');
+      setEmailDirty(false);
+      loadDashboard(false);
+    } finally {
+      setSavingEmail(false);
+    }
   };
 
-  const formatDroppedChartTime = (iso) => {
-    const d = new Date(iso);
-    if (Number.isNaN(d.getTime())) return iso;
-    return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  const formatChartTime = (iso) => {
+    const parsed = new Date(iso);
+    if (Number.isNaN(parsed.getTime())) return iso;
+    return parsed.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   };
 
-  if (error) return <p>Error: {error}</p>;
+  const formatDateTime = (valueToFormat) => {
+    const parsed = new Date(valueToFormat);
+    if (Number.isNaN(parsed.getTime())) return String(valueToFormat || '-');
+    return parsed.toLocaleString();
+  };
+
+  const formatIdentity = (srcIp, srcMac) => {
+    const parts = [srcIp, srcMac].filter(Boolean);
+    return parts.length ? parts.join(' / ') : 'Unknown';
+  };
+
+  if (loading) {
+    return <div className="app-shell loading-state">Loading dashboard...</div>;
+  }
 
   return (
-    <div className="App">
-      <h1>Blacklist</h1>
-
-      {loading ? (
-        <p>Loading blacklist…</p>
-      ) : (
-        <ul>
-          {rows.map(row => (
-            <li key={row.id}>
-              <strong>ID:</strong> {row.id} <br />
-              <strong>Type:</strong> {row.entrytype} <br />
-              <strong>Value:</strong> {row.value} <br />
-              <strong>Created:</strong> {new Date(row.created_at).toLocaleString()}
-              <hr />
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <hr />
-
-      <h1>Insert / Delete an entry </h1>
-
-      <form onSubmit={handleSubmit}>
-        <p>
-          Choose the type:
-          <label>
-            <input
-              type="radio"
-              name="entryType"
-              value="ip"
-              checked={type === 'ip'}
-              onChange={(e) => setType(e.target.value)}
-            />
-            IP
-          </label>
-
-          <label>
-            <input
-              type="radio"
-              name="entryType"
-              value="mac"
-              checked={type === 'mac'}
-              onChange={(e) => setType(e.target.value)}
-            />
-            MAC
-          </label>
-
-          <label>
-            <input
-              type="radio"
-              name="entryType"
-              value="port"
-              checked={type === 'port'}
-              onChange={(e) => setType(e.target.value)}
-            />
-            Port
-          </label>
-        </p>
-
-        <label>
-          Enter the value:
-          <input
-            type="text"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-          />
-        </label>
-
-        <br /><br />
-        <button type="submit">Add to blacklist</button>
-        <button type="button" onClick={handleDelete}>
-          Delete from blacklist
-        </button>
-
-        <button type="button" onClick={deleteAll}>
-          Delete all from blacklist
-        </button>
-
-      </form>
-
-      <hr />
-
-      <h1>Signatures</h1>
-      {signaturesLoading ? (
-        <p>Loading signatures…</p>
-      ) : (
-        <ul>
-          {signatures.map((sig) => (
-            <li key={sig.id}>
-              <strong>ID:</strong> {sig.id} <br />
-              <strong>Name:</strong> {sig.name} <br />
-              <strong>Protocol:</strong> {sig.protocol || 'ALL'} <br />
-              <strong>Action:</strong> {sig.action} <br />
-              <strong>Enabled:</strong> {sig.is_enabled ? 'true' : 'false'} <br />
-              <strong>Threshold:</strong> {sig.threshold_count} / {sig.threshold_window_seconds}s <br />
-              <button type="button" onClick={() => deleteSignature(sig.id)}>
-                Delete
-              </button>
-              <hr />
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <form onSubmit={addSignature}>
-        <h2>Add signature</h2>
-        <label>
-          Name:
-          <input
-            type="text"
-            value={signatureForm.name}
-            onChange={(e) => setSignatureForm((s) => ({ ...s, name: e.target.value }))}
-          />
-        </label>
-
-        <div style={{ marginTop: 10 }}>
-          <label>
-            Protocol:
-            <select
-              value={signatureForm.protocol}
-              onChange={(e) => setSignatureForm((s) => ({ ...s, protocol: e.target.value }))}
-            >
-              <option value="">ALL</option>
-              <option value="TCP">TCP</option>
-              <option value="UDP">UDP</option>
-              <option value="ICMP">ICMP</option>
-              <option value="ARP">ARP</option>
-            </select>
-          </label>
-        </div>
-
-        <div style={{ marginTop: 10 }}>
-          <label>
-            Action:
-            <select
-              value={signatureForm.action}
-              onChange={(e) => setSignatureForm((s) => ({ ...s, action: e.target.value }))}
-            >
-              <option value="ALERT">ALERT</option>
-              <option value="BLOCK">BLOCK</option>
-              <option value="DROP">DROP</option>
-              <option value="LOG">LOG</option>
-            </select>
-          </label>
-        </div>
-
-        <div style={{ marginTop: 10 }}>
-          <label>
-            Enabled:
-            <input
-              type="checkbox"
-              checked={signatureForm.is_enabled}
-              onChange={(e) => setSignatureForm((s) => ({ ...s, is_enabled: e.target.checked }))}
-            />
-          </label>
-        </div>
-
-        <div style={{ marginTop: 10 }}>
-          <label>
-            Threshold Count:
-            <input
-              type="number"
-              min={1}
-              value={signatureForm.threshold_count}
-              onChange={(e) => setSignatureForm((s) => ({ ...s, threshold_count: e.target.value }))}
-            />
-          </label>
-        </div>
-
-        <div style={{ marginTop: 10 }}>
-          <label>
-            Threshold Window (seconds):
-            <input
-              type="number"
-              min={1}
-              value={signatureForm.threshold_window_seconds}
-              onChange={(e) => setSignatureForm((s) => ({ ...s, threshold_window_seconds: e.target.value }))}
-            />
-          </label>
-        </div>
-
-        <button type="submit" style={{ marginTop: 10 }}>
-          Add
-        </button>
-      </form>
-
-      <hr />
-
-      <h1>Email</h1>
-      {emailLoading ? (
-        <p>Loading email…</p>
-      ) : (
+    <div className="app-shell">
+      <header className="topbar">
         <div>
-          <label>
-            Alert Email:
-            <input type="text" value={email} onChange={(e) => setEmail(e.target.value)} />
-          </label>
-          <div style={{ marginTop: 10 }}>
-            <button type="button" onClick={saveEmail}>
-              Save
-            </button>
+          <p className="eyebrow">IDPS Command Center</p>
+          <h1>System dashboard</h1>
+        </div>
+        <div className="topbar-meta">
+          <div>
+            <span className="meta-label">Spike threshold</span>
+            <strong>{trafficSpikeSignature ? `${trafficSpikeSignature.threshold_count}/min` : 'Not configured'}</strong>
+            <p className="meta-note">Auto-updated every minute to 3x average packets/minute.</p>
+          </div>
+          <div>
+            <span className="meta-label">Alert email</span>
+            <strong>{savedEmail || 'Not set'}</strong>
           </div>
         </div>
-      )}
+      </header>
 
-      <hr />
+      {error ? <div className="error-banner">{error}</div> : null}
 
-      <div style={{ display: 'flex', gap: 20, alignItems: 'flex-start' }}>
-        <div style={{ flex: 1, minWidth: 320 }}>
-          <h1>Dropped Packets</h1>
-          <h2 style={{ marginTop: 0 }}>Recent</h2>
-
-          {droppedRowsLoading ? (
-            <p>Loading dropped packets…</p>
-          ) : (
-            <ul>
-              {droppedRows.map((row) => (
-                <li key={row.id}>
-                  <strong>Time:</strong> {new Date(row.dropped_at).toLocaleString()} <br />
-                  <strong>Src IP:</strong> {row.src_ip} <br />
-                  <hr />
-                </li>
-              ))}
-            </ul>
-          )}
-
+      <div className="tab-row">
+        {TAB_ITEMS.map((tab) => (
           <button
+            key={tab.id}
             type="button"
-            onClick={loadMoreDropped}
-            style={{ marginTop: 10 }}
-            disabled={droppedRowsLoading}
+            className={tab.id === activeTab ? 'tab-button active' : 'tab-button'}
+            onClick={() => setActiveTab(tab.id)}
           >
-            Load more
+            {tab.label}
           </button>
-        </div>
+        ))}
+      </div>
 
-        <div style={{ flex: 1.6, minWidth: 420 }}>
-          <h1>Dropped Packets Graph</h1>
-          <h2 style={{ marginTop: 0 }}>Last {seriesMinutes} minutes</h2>
+      {activeTab === 'overview' ? (
+        <section className="dashboard-grid">
+          <div className="summary-grid panel panel-wide">
+            {summaryCards.map((card) => (
+              <article className="summary-card" key={card.label}>
+                <span>{card.label}</span>
+                <strong>{card.value}</strong>
+                <p>{card.hint}</p>
+              </article>
+            ))}
+          </div>
 
-          {droppedSeriesLoading ? (
-            <p>Loading chart…</p>
-          ) : (
-            <div style={{ width: '100%', height: 320 }}>
+          <section className="panel chart-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Dropped packets</h2>
+                <p>Bucketed per minute over the last {SERIES_MINUTES} minutes.</p>
+              </div>
+            </div>
+            <div className="chart-wrap">
               <ResponsiveContainer width="100%" height="100%">
                 <LineChart data={droppedSeries}>
-                  <XAxis dataKey="t" tickFormatter={formatDroppedChartTime} />
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="t" tickFormatter={formatChartTime} minTickGap={24} />
                   <YAxis allowDecimals={false} />
-                  <Tooltip
-                    labelFormatter={(v) => formatDroppedChartTime(v)}
-                    formatter={(value) => [value, 'drops']}
-                  />
-                  <Line type="monotone" dataKey="count" stroke="#4f46e5" dot={false} />
+                  <Tooltip labelFormatter={formatChartTime} formatter={(count) => [count, 'drops']} />
+                  <Line type="monotone" dataKey="count" stroke="#d04d36" strokeWidth={2.5} dot={false} />
                 </LineChart>
               </ResponsiveContainer>
             </div>
-          )}
-        </div>
-      </div>
+          </section>
+
+          <section className="panel chart-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Overall packets</h2>
+                <p>All observed packets aggregated into 1-minute buckets.</p>
+              </div>
+            </div>
+            <div className="chart-wrap">
+              <ResponsiveContainer width="100%" height="100%">
+                <LineChart data={packetSeries}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                  <XAxis dataKey="t" tickFormatter={formatChartTime} minTickGap={24} />
+                  <YAxis allowDecimals={false} />
+                  <Tooltip labelFormatter={formatChartTime} formatter={(count) => [count, 'packets']} />
+                  <Line type="monotone" dataKey="count" stroke="#1e6f5c" strokeWidth={2.5} dot={false} />
+                </LineChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+
+          <section className="panel table-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Recent drop buckets</h2>
+                <p>Rows show IP and/or MAC identities for each minute bucket.</p>
+              </div>
+              <button type="button" className="secondary-button" onClick={loadMoreDropped}>
+                Load more
+              </button>
+            </div>
+            <div className="table-wrap compact">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Source</th>
+                    <th>Drops</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {droppedRows.map((row) => (
+                    <tr key={row.id}>
+                      <td>{formatDateTime(row.bucket_start)}</td>
+                      <td>{formatIdentity(row.src_ip, row.src_mac)}</td>
+                      <td>{row.drop_count}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="panel table-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Recent alerts</h2>
+                <p>Persisted alert events from the detection pipeline.</p>
+              </div>
+            </div>
+            <div className="table-wrap compact">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Type</th>
+                    <th>Source</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {alerts.map((alert) => (
+                    <tr key={alert.id}>
+                      <td>{formatDateTime(alert.created_at)}</td>
+                      <td>{alert.signature_name || alert.alert_type}</td>
+                      <td>{formatIdentity(alert.src_ip, alert.src_mac)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      ) : null}
+
+      {activeTab === 'controls' ? (
+        <section className="content-grid controls-grid">
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Blacklist control</h2>
+                <p>Add, remove, or clear blocked IPs, MACs, and ports.</p>
+              </div>
+            </div>
+            <form className="stack-form" onSubmit={handleSubmit}>
+              <div className="segmented-control">
+                {['ip', 'mac', 'port'].map((entryType) => (
+                  <label key={entryType} className={entryType === type ? 'segment active' : 'segment'}>
+                    <input
+                      type="radio"
+                      name="entryType"
+                      value={entryType}
+                      checked={type === entryType}
+                      onChange={(event) => setType(event.target.value)}
+                    />
+                    <span>{entryType.toUpperCase()}</span>
+                  </label>
+                ))}
+              </div>
+              <label>
+                Value
+                <input value={value} onChange={(event) => setValue(event.target.value)} placeholder="Enter IP, MAC, or port" />
+              </label>
+              <div className="button-row">
+                <button type="submit">Add to blacklist</button>
+                <button type="button" className="secondary-button" onClick={handleDelete}>
+                  Delete entry
+                </button>
+                <button type="button" className="ghost-button" onClick={deleteAll}>
+                  Clear all
+                </button>
+              </div>
+            </form>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Alert routing</h2>
+                <p>Configure or remove the destination for email notifications.</p>
+              </div>
+            </div>
+            <div className="stack-form">
+              <label>
+                Alert email
+                <input
+                  value={emailDraft}
+                  onChange={(event) => {
+                    setEmailDraft(event.target.value);
+                    setEmailDirty(true);
+                  }}
+                  placeholder="name@example.com"
+                />
+              </label>
+              <div className="button-row">
+                <button type="button" onClick={saveEmail} disabled={savingEmail}>
+                  {savingEmail ? 'Saving...' : 'Save email'}
+                </button>
+                <button type="button" className="secondary-button" onClick={removeEmail} disabled={savingEmail}>
+                  Remove email
+                </button>
+                <button
+                  type="button"
+                  className="ghost-button"
+                  onClick={() => {
+                    setEmailDraft(savedEmail);
+                    setEmailDirty(false);
+                  }}
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+          </section>
+
+          <section className="panel table-panel panel-span-2">
+            <div className="panel-header">
+              <div>
+                <h2>Current blacklist</h2>
+                <p>Live entries mirrored into the runtime block maps.</p>
+              </div>
+            </div>
+            <div className="table-wrap tall">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ID</th>
+                    <th>Type</th>
+                    <th>Value</th>
+                    <th>Created</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.id}>
+                      <td>{row.id}</td>
+                      <td>{row.entrytype}</td>
+                      <td>{row.value}</td>
+                      <td>{formatDateTime(row.created_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      ) : null}
+
+      {activeTab === 'signatures' ? (
+        <section className="content-grid signature-grid">
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>{editingSignatureId ? 'Edit signature' : 'Add signature'}</h2>
+                <p>{editingSignatureId ? 'Update the selected detection rule.' : 'Create a new detection or alert rule.'}</p>
+              </div>
+            </div>
+            <form className="stack-form" onSubmit={submitSignature}>
+              <label>
+                Name
+                <input
+                  value={signatureForm.name}
+                  onChange={(event) => setSignatureForm((prev) => ({ ...prev, name: event.target.value }))}
+                  placeholder="Signature name"
+                />
+              </label>
+              <div className="two-column-form">
+                <label>
+                  Protocol
+                  <select
+                    value={signatureForm.protocol}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, protocol: event.target.value }))}
+                  >
+                    <option value="">ALL</option>
+                    <option value="TCP">TCP</option>
+                    <option value="UDP">UDP</option>
+                    <option value="ICMP">ICMP</option>
+                    <option value="ARP">ARP</option>
+                  </select>
+                </label>
+                <label>
+                  Action
+                  <select
+                    value={signatureForm.action}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, action: event.target.value }))}
+                  >
+                    <option value="ALERT">ALERT</option>
+                    <option value="BLOCK">BLOCK</option>
+                    <option value="DROP">DROP</option>
+                    <option value="LOG">LOG</option>
+                  </select>
+                </label>
+                <label>
+                  Threshold count
+                  <input
+                    type="number"
+                    min={1}
+                    value={signatureForm.threshold_count}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, threshold_count: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  Window seconds
+                  <input
+                    type="number"
+                    min={1}
+                    value={signatureForm.threshold_window_seconds}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, threshold_window_seconds: event.target.value }))}
+                  />
+                </label>
+              </div>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={signatureForm.is_enabled}
+                  onChange={(event) => setSignatureForm((prev) => ({ ...prev, is_enabled: event.target.checked }))}
+                />
+                Enabled
+              </label>
+              <div className="button-row">
+                <button type="submit">{editingSignatureId ? 'Save changes' : 'Add signature'}</button>
+                {editingSignatureId ? (
+                  <button type="button" className="ghost-button" onClick={resetSignatureForm}>
+                    Cancel edit
+                  </button>
+                ) : null}
+              </div>
+            </form>
+          </section>
+
+          <section className="panel table-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Active signatures</h2>
+                <p>The traffic spike threshold updates automatically every minute to 3x average packets/minute.</p>
+              </div>
+            </div>
+            <div className="table-wrap tall">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Name</th>
+                    <th>Protocol</th>
+                    <th>Action</th>
+                    <th>Threshold</th>
+                    <th>Status</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {signatures.map((sig) => {
+                    const pinned = sig.name === 'Traffic Spike Rate';
+                    return (
+                      <tr key={sig.id}>
+                        <td>{sig.name}</td>
+                        <td>{sig.protocol || 'ALL'}</td>
+                        <td>{sig.action}</td>
+                        <td>{sig.threshold_count} / {sig.threshold_window_seconds}s</td>
+                        <td>{sig.is_enabled ? 'Enabled' : 'Disabled'}</td>
+                        <td>
+                          <div className="inline-actions">
+                            <button type="button" className="secondary-button" onClick={() => startSignatureEdit(sig)}>
+                              Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="ghost-button"
+                              disabled={pinned}
+                              onClick={() => deleteSignature(sig.id)}
+                            >
+                              {pinned ? 'Pinned' : 'Delete'}
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      ) : null}
+
+      {activeTab === 'activity' ? (
+        <section className="content-grid activity-grid">
+          <section className="panel table-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Alerts table</h2>
+                <p>All alert rows persisted by the backend and native pipeline.</p>
+              </div>
+            </div>
+            <div className="table-wrap tall">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Alert</th>
+                    <th>Source</th>
+                    <th>Count</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {alerts.map((alert) => (
+                    <tr key={alert.id}>
+                      <td>{formatDateTime(alert.created_at)}</td>
+                      <td>
+                        <strong>{alert.signature_name || alert.alert_type}</strong>
+                        <span className="row-subtitle">{alert.message}</span>
+                      </td>
+                      <td>{formatIdentity(alert.src_ip, alert.src_mac)}</td>
+                      <td>{alert.packet_count || '-'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          <section className="panel table-panel">
+            <div className="panel-header">
+              <div>
+                <h2>Security logs</h2>
+                <p>Audit trail for alert, block, unblock, and drop-bucket actions.</p>
+              </div>
+            </div>
+            <div className="table-wrap tall">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Action</th>
+                    <th>Source</th>
+                    <th>Refs</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {logs.map((log) => (
+                    <tr key={log.id}>
+                      <td>{formatDateTime(log.created_at)}</td>
+                      <td>
+                        <strong>{log.action_type}</strong>
+                        <span className="row-subtitle">{log.message}</span>
+                      </td>
+                      <td>{formatIdentity(log.src_ip, log.src_mac)}</td>
+                      <td>
+                        {log.alert_id ? `Alert #${log.alert_id}` : ''}
+                        {log.alert_id && log.dropped_packet_bucket_id ? ' · ' : ''}
+                        {log.dropped_packet_bucket_id ? `Drop #${log.dropped_packet_bucket_id}` : ''}
+                        {!log.alert_id && !log.dropped_packet_bucket_id ? '-' : ''}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+      ) : null}
     </div>
   );
 }

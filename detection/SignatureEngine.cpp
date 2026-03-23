@@ -1,11 +1,10 @@
 #include "SignatureEngine.h"
+#include <algorithm>
+#include <arpa/inet.h>
 #include <iostream>
 #include <sstream>
-#include <algorithm>
-#include <netinet/in.h>
-#include <arpa/inet.h>
 
-SignatureEngine::SignatureEngine(DatabaseManager& db) : db_(db), arp_detector_(db){
+SignatureEngine::SignatureEngine(DatabaseManager& db) : db_(db), arp_detector_(db) {
     LoadSignatures();
 }
 
@@ -16,10 +15,9 @@ void SignatureEngine::LoadSignatures() {
     
     // Clear existing signatures
     signatures_.clear();
-    
+
     // Load signatures from database
     auto db_signatures = db_.get_signatures();
-    
     for (const auto& db_sig : db_signatures) {
         Signature sig;
         sig.id = db_sig.id;
@@ -31,7 +29,7 @@ void SignatureEngine::LoadSignatures() {
         sig.threshold_window_seconds = db_sig.threshold_window_seconds;
         signatures_[sig.id] = sig;
     }
-    
+
     // If no signatures in DB, create defaults (fallback)
     if (signatures_.empty()) {
         std::cout << "[SIGNATURE ENGINE] No signatures in database, using defaults..." << std::endl;
@@ -44,7 +42,7 @@ void SignatureEngine::LoadSignatures() {
         sig.threshold_count = 100;
         sig.threshold_window_seconds = 10;
         signatures_[sig.id] = sig;
-        
+
         sig.id = ATTACK_DNS_HIJACKING;
         sig.name = "DNS Hijacking";
         sig.protocol = "UDP";
@@ -53,7 +51,7 @@ void SignatureEngine::LoadSignatures() {
         sig.threshold_count = 3;
         sig.threshold_window_seconds = 60;
         signatures_[sig.id] = sig;
-        
+
         sig.id = ATTACK_IP_SPOOFING;
         sig.name = "IP Spoofing";
         sig.protocol = "";
@@ -67,7 +65,7 @@ void SignatureEngine::LoadSignatures() {
     std::cout << "[SIGNATURE ENGINE] Loaded " << signatures_.size() << " signatures" << std::endl;
 }
 
-void SignatureEngine::Proccess(Packet &packet)
+void SignatureEngine::Proccess(Packet& packet)
 {
     std::lock_guard<std::mutex> lock(signatures_mutex_);
 
@@ -77,7 +75,7 @@ void SignatureEngine::Proccess(Packet &packet)
         
         // Check if protocol matches
         if (!MatchProtocol(sig, packet)) continue;
-        
+
         switch (id) {
             case ATTACK_DOS_SYN_FLOOD:
                 //DetectSynFlood(packet, sig);
@@ -97,7 +95,6 @@ void SignatureEngine::Proccess(Packet &packet)
     }
 }
 
-
 bool SignatureEngine::DoesSignatureExist(int id)
 {
     std::lock_guard<std::mutex> lock(signatures_mutex_);
@@ -106,48 +103,52 @@ bool SignatureEngine::DoesSignatureExist(int id)
 }
 
 bool SignatureEngine::MatchProtocol(const Signature& sig, const Packet& packet) {
-    if (sig.protocol.empty()) return true;  // Empty means match all
-    
-    if (packet.eth_type == ETH_P_ARP) {
-        return sig.protocol == "ARP";
-    }
-    
-    if (packet.protocol == IPPROTO_TCP) {
-        return sig.protocol == "TCP";
-    }
-    if (packet.protocol == IPPROTO_UDP) {
-        return sig.protocol == "UDP";
-    }
-    if (packet.protocol == IPPROTO_ICMP) {
-        return sig.protocol == "ICMP";
-    }
-    
+    if (sig.protocol.empty()) return true;
+    if (packet.eth_type == ETH_P_ARP) return sig.protocol == "ARP";
+    if (packet.protocol == IPPROTO_TCP) return sig.protocol == "TCP";
+    if (packet.protocol == IPPROTO_UDP) return sig.protocol == "UDP";
+    if (packet.protocol == IPPROTO_ICMP) return sig.protocol == "ICMP";
     return false;
 }
 
-void SignatureEngine::TakeAction(const Signature& sig, const std::string& attacker_ip, const std::string& message) {
+void SignatureEngine::TakeAction(
+    const Signature& sig,
+    const std::optional<std::string>& attacker_ip,
+    const std::optional<std::string>& attacker_mac,
+    const std::string& message)
+{
     std::cout << "[SIGNATURE ENGINE] " << sig.name << ": " << message << std::endl;
-    
-    if (sig.action == "ALERT" || sig.action == "BLOCK") {
+
+    const bool shouldAlert = sig.action == "ALERT" || sig.action == "BLOCK" || sig.action == "DROP";
+    long long alert_id = -1;
+    if (shouldAlert) {
+        alert_id = db_.createAlert(sig.name, message, sig.id, attacker_ip, attacker_mac);
+        DatabaseManager::LogContext context;
+        context.src_ip = attacker_ip;
+        context.src_mac = attacker_mac;
+        if (alert_id > 0) context.alert_id = alert_id;
+        db_.createLog("ALERT_EMITTED", message, context);
         SendAlert("[ALERT] " + sig.name + ": " + message, db_);
     }
-    
-    if (sig.action == "BLOCK" || sig.action == "DROP") {
-        std::cout << "[SIGNATURE ENGINE] Blocking IP: " << attacker_ip << std::endl;
-        db_.addBlock(0, attacker_ip);  // 0 = IP block
+
+    if ((sig.action == "BLOCK" || sig.action == "DROP") && attacker_ip) {
+        std::cout << "[SIGNATURE ENGINE] Blocking IP: " << attacker_ip.value() << std::endl;
+        db_.addBlock(BLOCK_TYPE_IP, *attacker_ip);
     }
-    
+
     if (sig.action == "LOG") {
-        // Just log, already done above
+        DatabaseManager::LogContext context;
+        context.src_ip = attacker_ip;
+        context.src_mac = attacker_mac;
+        db_.createLog("SIGNATURE_LOG", sig.name + ": " + message, context);
     }
 }
 
 bool SignatureEngine::CheckThreshold(const std::string& key, int threshold_count, int window_seconds) {
     std::lock_guard<std::mutex> lock(trackers_mutex_);
-    
     auto& tracker = event_trackers_[key];
     std::lock_guard<std::mutex> tracker_lock(tracker.mutex);
-    
+
     auto now = std::chrono::steady_clock::now();
     auto window_start = now - std::chrono::seconds(window_seconds);
     
@@ -157,17 +158,14 @@ bool SignatureEngine::CheckThreshold(const std::string& key, int threshold_count
             [window_start](const auto& ts) { return ts < window_start; }),
         tracker.timestamps.end()
     );
-    
     // Check if threshold is exceeded
-    return tracker.timestamps.size() >= threshold_count;
+    return tracker.timestamps.size() >= static_cast<size_t>(threshold_count);
 }
 
 void SignatureEngine::RecordEvent(const std::string& key) {
     std::lock_guard<std::mutex> lock(trackers_mutex_);
-    
     auto& tracker = event_trackers_[key];
     std::lock_guard<std::mutex> tracker_lock(tracker.mutex);
-    
     tracker.timestamps.push_back(std::chrono::steady_clock::now());
     
     // Limit size to prevent memory issues
@@ -175,3 +173,7 @@ void SignatureEngine::RecordEvent(const std::string& key) {
         tracker.timestamps.erase(tracker.timestamps.begin());
     }
 }
+
+void SignatureEngine::DetectSynFlood(const Packet& packet, const Signature& sig) { (void)packet; (void)sig; }
+void SignatureEngine::DetectDnsHijacking(const Packet& packet, const Signature& sig) { (void)packet; (void)sig; }
+void SignatureEngine::DetectIpSpoofing(const Packet& packet, const Signature& sig) { (void)packet; (void)sig; }

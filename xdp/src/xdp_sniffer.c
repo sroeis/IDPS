@@ -18,7 +18,6 @@ struct {
     __type(value, __u8);     // boolean or small reason code
 } blocked_ips SEC(".maps");
 
-
 struct mac_key_t {
     __u8 addr[6];
 };
@@ -55,6 +54,22 @@ struct {
 } events SEC(".maps");
 
 // XDP program to sniff packets
+static __always_inline void emit_dropped_event(__u32 src_ip, const unsigned char* src_mac)
+{
+    struct dropped_event_t* d = bpf_ringbuf_reserve(&dropped_events, sizeof(struct dropped_event_t), 0);
+    if (!d) {
+        return;
+    }
+
+    d->ts_ns = bpf_ktime_get_ns();
+    d->src_ip = src_ip;
+    if (src_mac) {
+        __builtin_memcpy(d->src_mac, src_mac, 6);
+    } else {
+        __builtin_memset(d->src_mac, 0, 6);
+    }
+    bpf_ringbuf_submit(d, 0);
+}
 SEC("xdp")
 int xdp_sniff(struct xdp_md *ctx)
 {
@@ -66,19 +81,12 @@ int xdp_sniff(struct xdp_md *ctx)
     if ((void *)(eth + 1) > data_end){
         return XDP_PASS;
     }
-   
+
     // Check MAC blocking
     struct mac_key_t mac_key = {};
     __builtin_memcpy(mac_key.addr, eth->h_source, 6);
     if (bpf_map_lookup_elem(&blocked_macs, &mac_key)) {
-        // We only know MAC here; keep src_ip as 0.
-        struct dropped_event_t *d = bpf_ringbuf_reserve(
-            &dropped_events, sizeof(struct dropped_event_t), 0);
-        if (d) {
-            d->ts_ns = bpf_ktime_get_ns();
-            d->src_ip = 0;
-            bpf_ringbuf_submit(d, 0);
-        }
+        emit_dropped_event(0, eth->h_source);
         return XDP_DROP;
     }
 
@@ -89,10 +97,10 @@ int xdp_sniff(struct xdp_md *ctx)
         struct arphdr *arph = (void *)(eth + 1);
         if ((void *)(arph + 1) > data_end)
             return XDP_PASS;
-        
+
             
         // Only handle Ethernet + IPv4 ARP packets (hardware type 1, protocol type 0x0800)
-        if (arph->ar_hrd != __constant_htons(ARPHRD_ETHER) || 
+        if (arph->ar_hrd != __constant_htons(ARPHRD_ETHER) ||
             arph->ar_pro != __constant_htons(ETH_P_IP) ||
             arph->ar_hln != 6 || arph->ar_pln != 4) {
             return XDP_PASS;
@@ -125,22 +133,16 @@ int xdp_sniff(struct xdp_md *ctx)
         __builtin_memcpy(&e->arp_sender_ip, (void *)arp_data + 6, 4);
         __builtin_memcpy(e->arp_target_mac, (void *)arp_data + 10, 6);
         __builtin_memcpy(&e->arp_target_ip, (void *)arp_data + 16, 4);
-        
+
         // Check if sender IP is blocked
         __u32 arp_ip = e->arp_sender_ip;
-        __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &arp_ip);  
+        __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &arp_ip);
         if (blocked_ip) {
-            struct dropped_event_t *d = bpf_ringbuf_reserve(
-                &dropped_events, sizeof(struct dropped_event_t), 0);
-            if (d) {
-                d->ts_ns = bpf_ktime_get_ns();
-                d->src_ip = e->arp_sender_ip; // already network byte order
-                bpf_ringbuf_submit(d, 0);
-            }
+            emit_dropped_event(e->arp_sender_ip, e->arp_sender_mac);
             bpf_ringbuf_discard(e, 0);
             return XDP_DROP;
         }
-        
+
         bpf_ringbuf_submit(e, 0);
         return XDP_PASS;
     }
@@ -158,17 +160,11 @@ int xdp_sniff(struct xdp_md *ctx)
     __u32 src_ip = iph->saddr;
     __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &src_ip);
     if (blocked_ip) {
-        // drop immediately if blocked
+               // drop immediately if blocked
 
         //print function that prints to sudo cat /sys/kernel/debug/tracing/trace_pipe
         //bpf_printk("Dropping packet from IP: %pI4\n", &iph->saddr);
-        struct dropped_event_t *d = bpf_ringbuf_reserve(
-            &dropped_events, sizeof(struct dropped_event_t), 0);
-        if (d) {
-            d->ts_ns = bpf_ktime_get_ns();
-            d->src_ip = iph->saddr; // network byte order
-            bpf_ringbuf_submit(d, 0);
-        }
+        emit_dropped_event(iph->saddr, eth->h_source);
         return XDP_DROP;
     }
 
@@ -196,16 +192,16 @@ int xdp_sniff(struct xdp_md *ctx)
     __builtin_memset(e->arp_sender_mac, 0, 6);
     __builtin_memset(e->arp_target_mac, 0, 6);
     e->arp_opcode = 0;
-    
+
     // Parse TCP/UDP ports
-    if (iph->protocol == IPPROTO_TCP) 
+    if (iph->protocol == IPPROTO_TCP)
     {
         // Calculate the address of the TCP header
         struct tcphdr *tcp = (void *)iph + (iph->ihl * 4);
         void *tcp_end = (void *)tcp + sizeof(struct tcphdr);
 
         // Explicitly check if the entire standard TCP header (20 bytes) fits
-        if (tcp_end <= data_end) 
+        if (tcp_end <= data_end)
         {
             e->src_port = tcp->source;
             e->dst_port = tcp->dest;
@@ -214,29 +210,20 @@ int xdp_sniff(struct xdp_md *ctx)
             __u16 dport = tcp->dest;
             if (bpf_map_lookup_elem(&blocked_ports, &dport))
             {
-                // we could add a dropped packet into a dedicated map before we drop it so we could keep 
-                // track of those packets and display them in the gui.
-                struct dropped_event_t *d = bpf_ringbuf_reserve(
-                    &dropped_events, sizeof(struct dropped_event_t), 0);
-                if (d) {
-                    d->ts_ns = bpf_ktime_get_ns();
-                    d->src_ip = iph->saddr; // network byte order
-                    bpf_ringbuf_submit(d, 0);
-                }
-                bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
+                emit_dropped_event(iph->saddr, eth->h_source);
+                bpf_ringbuf_discard(e, 0);
                 return XDP_DROP;
             }
-            
+
             // Successfully processed, submit and pass
             bpf_ringbuf_submit(e, 0);
             return XDP_PASS;
-        } else {
-            // Header is incomplete, discard the reservation and pass
-            bpf_ringbuf_discard(e, 0);
-            return XDP_PASS;
         }
 
-    } else if (iph->protocol == IPPROTO_UDP) 
+        bpf_ringbuf_discard(e, 0);
+        return XDP_PASS;
+    }
+    else if (iph->protocol == IPPROTO_UDP)
     {
         struct udphdr *udp = (void *)iph + (iph->ihl * 4);
         void *udp_end = (void *)udp + sizeof(struct udphdr);
@@ -245,36 +232,26 @@ int xdp_sniff(struct xdp_md *ctx)
         if (udp_end <= data_end) {
             e->src_port = udp->source;
             e->dst_port = udp->dest;
-            
+
             __u16 dport = udp->dest;
             if (bpf_map_lookup_elem(&blocked_ports, &dport))
             {
-                struct dropped_event_t *d = bpf_ringbuf_reserve(
-                    &dropped_events, sizeof(struct dropped_event_t), 0);
-                if (d) {
-                    d->ts_ns = bpf_ktime_get_ns();
-                    d->src_ip = iph->saddr; // network byte order
-                    bpf_ringbuf_submit(d, 0);
-                }
-                bpf_ringbuf_discard(e, 0);  // MUST discard on XDP_DROP
+                emit_dropped_event(iph->saddr, eth->h_source);
+                bpf_ringbuf_discard(e, 0);
                 return XDP_DROP;
             }
 
             // Successfully processed, submit and pass
             bpf_ringbuf_submit(e, 0);
             return XDP_PASS;
-        } else {
-            // Header is incomplete, discard the reservation and pass
-            bpf_ringbuf_discard(e, 0);
-            return XDP_PASS;
         }
 
-    } else {
-        // Protocol is neither TCP nor UDP (e.g., ICMP), so we discard the buffer 
-        // as we couldn't fill port information.
         bpf_ringbuf_discard(e, 0);
         return XDP_PASS;
     }
+
+    bpf_ringbuf_discard(e, 0);
+    return XDP_PASS;
 }
 
 char _license[] SEC("license") = "GPL";

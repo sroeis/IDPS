@@ -26,8 +26,9 @@ struct event_t {
 
 // Minimal dropped packet info (ring-buffer payload)
 struct dropped_event_t {
-    uint64_t ts_ns;    // kernel time (ns); used only for ordering/debug
-    uint32_t src_ip;  // IPv4 source in network byte order
+    uint64_t ts_ns;// kernel time (ns); used only for ordering/debug
+    uint32_t src_ip;// IPv4 source in network byte order
+    uint8_t src_mac[6];
 };
 
 #ifdef __cplusplus

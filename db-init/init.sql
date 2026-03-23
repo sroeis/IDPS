@@ -32,11 +32,9 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
-
 CREATE TRIGGER blacklist_notify
 AFTER INSERT OR DELETE ON blacklist
 FOR EACH ROW EXECUTE FUNCTION notify_blacklist();
-
 
 -- Signatures table for attack detection rules
 CREATE TABLE IF NOT EXISTS signatures (
@@ -51,6 +49,11 @@ CREATE TABLE IF NOT EXISTS signatures (
     updated_at TIMESTAMP DEFAULT NOW()
 );
 
+INSERT INTO signatures (id, name, protocol, is_enabled, action, threshold_count, threshold_window_seconds)
+SELECT 7, 'Traffic Spike Rate', NULL, true, 'ALERT', 2000, 60
+WHERE NOT EXISTS (
+    SELECT 1 FROM signatures WHERE id = 7 OR name = 'Traffic Spike Rate'
+);
 
 -- Trigger to notify on signature changes
 CREATE OR REPLACE FUNCTION notify_signatures()
@@ -68,12 +71,79 @@ FOR EACH ROW EXECUTE FUNCTION notify_signatures();
 -- Dropped packets log for UI graph/table
 CREATE TABLE IF NOT EXISTS dropped_packets (
     id BIGSERIAL PRIMARY KEY,
-    dropped_at TIMESTAMPTZ DEFAULT NOW(),
-    src_ip INET NOT NULL
+    bucket_start TIMESTAMPTZ NOT NULL,
+    source_key TEXT NOT NULL,
+    src_ip INET,
+    src_mac MACADDR,
+    drop_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    CHECK (src_ip IS NOT NULL OR src_mac IS NOT NULL),
+    UNIQUE (bucket_start, source_key)
 );
 
-CREATE INDEX IF NOT EXISTS dropped_packets_dropped_at_idx
-    ON dropped_packets (dropped_at);
+CREATE INDEX IF NOT EXISTS dropped_packets_bucket_start_idx
+    ON dropped_packets (bucket_start DESC);
+
+CREATE INDEX IF NOT EXISTS dropped_packets_src_ip_idx
+    ON dropped_packets (src_ip);
+
+CREATE INDEX IF NOT EXISTS dropped_packets_src_mac_idx
+    ON dropped_packets (src_mac);
+
+CREATE TABLE IF NOT EXISTS packet_stats (
+    id BIGSERIAL PRIMARY KEY,
+    bucket_start TIMESTAMPTZ NOT NULL,
+    source_key TEXT NOT NULL,
+    src_ip INET NOT NULL,
+    packet_count INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    UNIQUE (bucket_start, source_key)
+);
+
+CREATE INDEX IF NOT EXISTS packet_stats_bucket_start_idx
+    ON packet_stats (bucket_start DESC);
+
+CREATE INDEX IF NOT EXISTS packet_stats_src_ip_idx
+    ON packet_stats (src_ip);
+
+CREATE TABLE IF NOT EXISTS alerts (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    signature_id INTEGER REFERENCES signatures(id) ON DELETE SET NULL,
+    alert_type VARCHAR(50) NOT NULL,
+    message TEXT NOT NULL,
+    src_ip INET,
+    src_mac MACADDR,
+    bucket_start TIMESTAMPTZ,
+    packet_count INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS alerts_created_at_idx
+    ON alerts (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS alerts_signature_id_idx
+    ON alerts (signature_id);
+
+CREATE TABLE IF NOT EXISTS logs (
+    id BIGSERIAL PRIMARY KEY,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    action_type VARCHAR(50) NOT NULL,
+    message TEXT NOT NULL,
+    src_ip INET,
+    src_mac MACADDR,
+    blacklist_type VARCHAR(10) CHECK (blacklist_type IN ('ip', 'mac', 'port')),
+    blacklist_value TEXT,
+    dropped_packet_bucket_id BIGINT REFERENCES dropped_packets(id) ON DELETE SET NULL,
+    alert_id BIGINT REFERENCES alerts(id) ON DELETE SET NULL
+);
+
+CREATE INDEX IF NOT EXISTS logs_created_at_idx
+    ON logs (created_at DESC);
+
+CREATE INDEX IF NOT EXISTS logs_alert_id_idx
+    ON logs (alert_id);
 
 CREATE TABLE IF NOT EXISTS profile (
     id INTEGER PRIMARY KEY CHECK (id = 1),
