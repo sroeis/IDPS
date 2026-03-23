@@ -81,6 +81,7 @@ void SignatureEngine::Proccess(Packet& packet)
             }
         }
         if(sig){arp_detector_.ProcessArpPacket(packet, sig.value());}
+        return;
     }
     //TODO: later well implement all these attacks for now its a placeholder
     //signatures_.find(ATTACK_IP_SPOOFING);
