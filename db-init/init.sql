@@ -54,10 +54,15 @@ ALTER TABLE signatures
 ADD COLUMN IF NOT EXISTS use_dynamic_threshold BOOLEAN DEFAULT false;
 
 INSERT INTO signatures (id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds)
-SELECT 7, 'Traffic Spike Rate', NULL, true, true, 'ALERT', 2000, 60
-WHERE NOT EXISTS (
-    SELECT 1 FROM signatures WHERE id = 7 OR name = 'Traffic Spike Rate'
-);
+VALUES
+    (1, 'ARP Spoofing', 'ARP', true, false, 'BLOCK', 3, 60),
+    (2, 'Evil Twin', NULL, true, false, 'ALERT', 1, 60),
+    (3, 'IP Spoofing', NULL, true, false, 'ALERT', 5, 60),
+    (4, 'DNS Hijacking', 'UDP', true, false, 'ALERT', 3, 60),
+    (5, 'DHCP Spoofing', 'UDP', true, false, 'ALERT', 2, 60),
+    (6, 'SYN Flood DoS', 'TCP', true, false, 'BLOCK', 100, 10),
+    (7, 'Traffic Spike Rate', NULL, true, true, 'ALERT', 2000, 60)
+ON CONFLICT (id) DO NOTHING;
 
 -- Trigger to notify on signature changes
 CREATE OR REPLACE FUNCTION notify_signatures()

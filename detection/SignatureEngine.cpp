@@ -101,7 +101,7 @@ void SignatureEngine::Proccess(Packet& packet)
 }
 
 
-//TODO: do i actually need these? i mean i send each diffrent packet to their own
+/*//TODO: do i actually need these? i mean i send each diffrent packet to their own
 //detector and i take action etc there.
 bool SignatureEngine::DoesSignatureExist(int id)
 {
@@ -173,8 +173,4 @@ void SignatureEngine::RecordEvent(const std::string& key) {
     if (tracker.timestamps.size() > 10000) {
         tracker.timestamps.erase(tracker.timestamps.begin());
     }
-}
-
-void SignatureEngine::DetectSynFlood(const Packet& packet, const Signature& sig) { (void)packet; (void)sig; }
-void SignatureEngine::DetectDnsHijacking(const Packet& packet, const Signature& sig) { (void)packet; (void)sig; }
-void SignatureEngine::DetectIpSpoofing(const Packet& packet, const Signature& sig) { (void)packet; (void)sig; }
+}*/
