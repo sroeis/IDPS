@@ -260,6 +260,7 @@ int xdp_sniff(struct xdp_md *ctx)
             e->src_port = udp->source;
             e->dst_port = udp->dest;
             e->udp_length = bpf_ntohs(udp->len);
+            copy_payload_snapshot(e, (const unsigned char *)(udp + 1), data_end);
 
             __u16 dport = udp->dest;
             if (bpf_map_lookup_elem(&blocked_ports, &dport))
