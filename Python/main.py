@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ipaddress
 import os
+import platform
 import random
 import re
 import subprocess
@@ -58,6 +59,7 @@ class DetectorHarness:
     def __init__(self, config: HarnessConfig) -> None:
         self.config = config
         self.evil_twin_connection: Optional[str] = None
+        self.is_windows = platform.system() == "Windows"
 
     def run(self) -> None:
         while True:
@@ -313,9 +315,14 @@ class DetectorHarness:
         print("7. Use menu option 8 when you want to stop the rogue hotspot.\n")
 
     def start_evil_twin(self) -> None:
-        if not command_exists("nmcli"):
-            print("\n[!] nmcli is not installed, so assisted Evil Twin mode is unavailable.\n")
-            return
+        if self.is_windows:
+            if not command_exists("netsh"):
+                print("\n[!] netsh is not available, so assisted Evil Twin mode is unavailable.\n")
+                return
+        else:
+            if not command_exists("nmcli"):
+                print("\n[!] nmcli is not installed, so assisted Evil Twin mode is unavailable.\n")
+                return
 
         if self.evil_twin_connection:
             print(
@@ -340,75 +347,97 @@ class DetectorHarness:
             print("Password must be at least 8 characters for WPA-PSK.")
             password = prompt_text("WPA/WPA2 password (8+ chars)")
 
-        channel = prompt_int("Rogue AP channel", default=6, minimum=1, maximum=165)
+        if not self.is_windows:
+            channel = prompt_int("Rogue AP channel", default=6, minimum=1, maximum=165)
         connection_name = prompt_text("Connection name", default="IDPS-EvilTwin")
 
-        existing_names = list_nmcli_connections()
-        if connection_name in existing_names:
-            print(f"[i] Deleting existing nmcli connection '{connection_name}' so it can be recreated cleanly.")
-            run_command(["nmcli", "connection", "delete", connection_name])
+        if self.is_windows:
+            # On Windows, use netsh to set up hosted network
+            try:
+                run_command(["netsh", "wlan", "set", "hostednetwork", "mode=allow", f"ssid={ssid}", f"key={password}"])
+                run_command(["netsh", "wlan", "start", "hostednetwork"])
+                self.evil_twin_connection = ssid  # Use SSID as connection name
+                print(f"[+] Rogue hotspot '{ssid}' is up.")
+                print("[i] Leave the laptop connected to the legitimate AP, wait 15-30 seconds, and watch the GUI.\n")
+            except RuntimeError as exc:
+                print(f"\n[!] Failed to start hosted network: {exc}\n")
+        else:
+            # Linux with nmcli
+            existing_names = list_nmcli_connections()
+            if connection_name in existing_names:
+                print(f"[i] Deleting existing nmcli connection '{connection_name}' so it can be recreated cleanly.")
+                run_command(["nmcli", "connection", "delete", connection_name])
 
-        run_command(
-            [
-                "nmcli",
-                "connection",
-                "add",
-                "type",
-                "wifi",
-                "ifname",
-                wifi_interface,
-                "con-name",
-                connection_name,
-                "autoconnect",
-                "no",
-                "ssid",
-                ssid,
-            ]
-        )
-        run_command(
-            [
-                "nmcli",
-                "connection",
-                "modify",
-                connection_name,
-                "802-11-wireless.mode",
-                "ap",
-                "802-11-wireless.band",
-                "bg",
-                "802-11-wireless.channel",
-                str(channel),
-                "ipv4.method",
-                "shared",
-                "ipv6.method",
-                "ignore",
-                "wifi-sec.key-mgmt",
-                "wpa-psk",
-                "wifi-sec.psk",
-                password,
-            ]
-        )
-        run_command(["nmcli", "connection", "up", connection_name])
+            run_command(
+                [
+                    "nmcli",
+                    "connection",
+                    "add",
+                    "type",
+                    "wifi",
+                    "ifname",
+                    wifi_interface,
+                    "con-name",
+                    connection_name,
+                    "autoconnect",
+                    "no",
+                    "ssid",
+                    ssid,
+                ]
+            )
+            run_command(
+                [
+                    "nmcli",
+                    "connection",
+                    "modify",
+                    connection_name,
+                    "802-11-wireless.mode",
+                    "ap",
+                    "802-11-wireless.band",
+                    "bg",
+                    "802-11-wireless.channel",
+                    str(channel),
+                    "ipv4.method",
+                    "shared",
+                    "ipv6.method",
+                    "ignore",
+                    "wifi-sec.key-mgmt",
+                    "wpa-psk",
+                    "wifi-sec.psk",
+                    password,
+                ]
+            )
+            run_command(["nmcli", "connection", "up", connection_name])
 
-        self.evil_twin_connection = connection_name
-        print(f"[+] Rogue hotspot '{connection_name}' is up on {wifi_interface} with SSID '{ssid}'.")
-        print("[i] Leave the laptop connected to the legitimate AP, wait 15-30 seconds, and watch the GUI.\n")
+            self.evil_twin_connection = connection_name
+            print(f"[+] Rogue hotspot '{connection_name}' is up on {wifi_interface} with SSID '{ssid}'.")
+            print("[i] Leave the laptop connected to the legitimate AP, wait 15-30 seconds, and watch the GUI.\n")
 
     def stop_evil_twin(self) -> None:
-        if not command_exists("nmcli"):
-            print("\n[!] nmcli is not installed, so there is no assisted Evil Twin hotspot to stop.\n")
-            return
+        if self.is_windows:
+            if not command_exists("netsh"):
+                print("\n[!] netsh is not available, so there is no assisted Evil Twin hotspot to stop.\n")
+                return
+        else:
+            if not command_exists("nmcli"):
+                print("\n[!] nmcli is not installed, so there is no assisted Evil Twin hotspot to stop.\n")
+                return
 
         default_name = self.evil_twin_connection or "IDPS-EvilTwin"
         connection_name = prompt_text("Connection name to stop", default=default_name)
         try:
-            run_command(["nmcli", "connection", "down", connection_name])
+            if self.is_windows:
+                run_command(["netsh", "wlan", "stop", "hostednetwork"])
+                self.evil_twin_connection = None
+                print(f"[+] Rogue hotspot '{connection_name}' stopped.\n")
+            else:
+                run_command(["nmcli", "connection", "down", connection_name])
+                if self.evil_twin_connection == connection_name:
+                    self.evil_twin_connection = None
+                print(f"[+] Rogue hotspot '{connection_name}' stopped.\n")
         except RuntimeError as exc:
             print(f"\n[!] Could not stop hotspot: {exc}\n")
             return
-
-        if self.evil_twin_connection == connection_name:
-            self.evil_twin_connection = None
-        print(f"[+] Rogue hotspot '{connection_name}' stopped.\n")
 
     def show_port_guide(self) -> None:
         print("\nPort guide for these tests:")
@@ -535,17 +564,29 @@ def run_command(args: list[str]) -> str:
 
 
 def find_wifi_interface() -> Optional[str]:
-    if not command_exists("nmcli"):
-        return None
-    try:
-        output = run_command(["nmcli", "-t", "-f", "DEVICE,TYPE", "device", "status"])
-    except RuntimeError:
-        return None
+    if platform.system() == "Windows":
+        try:
+            output = run_command(["netsh", "wlan", "show", "interfaces"])
+            for line in output.splitlines():
+                if "Name" in line and "Wi-Fi" in line:
+                    # Extract the interface name
+                    parts = line.split(":")
+                    if len(parts) > 1:
+                        return parts[1].strip()
+        except RuntimeError:
+            return None
+    else:
+        if not command_exists("nmcli"):
+            return None
+        try:
+            output = run_command(["nmcli", "-t", "-f", "DEVICE,TYPE", "device", "status"])
+        except RuntimeError:
+            return None
 
-    for line in output.splitlines():
-        device, _, device_type = line.partition(":")
-        if device and device_type == "wifi":
-            return device
+        for line in output.splitlines():
+            device, _, device_type = line.partition(":")
+            if device and device_type == "wifi":
+                return device
     return None
 
 
