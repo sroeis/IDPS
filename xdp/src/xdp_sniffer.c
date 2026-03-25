@@ -146,3 +146,140 @@ int xdp_sniff(struct xdp_md *ctx)
 
         // Parse ARP payload (sender/target IP and MAC)
         void *arp_data = (void *)(arph + 1);
+        void *arp_data_end = (void *)arp_data + (2 * 6 + 2 * 4); // 2 MACs + 2 IPs
+        if (arp_data_end > data_end)
+            return XDP_PASS;
+
+
+        // Reserve space in ring buffer
+        struct event_t *e = bpf_ringbuf_reserve(&events, sizeof(struct event_t), 0);
+        if (!e)
+            return XDP_PASS;
+
+
+        init_common_event(e, eth);
+        e->arp_opcode = arph->ar_op;
+        
+        // Extract ARP data (sender MAC, sender IP, target MAC, target IP)
+        __builtin_memcpy(e->arp_sender_mac, arp_data, 6);
+        __builtin_memcpy(&e->arp_sender_ip, (void *)arp_data + 6, 4);
+        __builtin_memcpy(e->arp_target_mac, (void *)arp_data + 10, 6);
+        __builtin_memcpy(&e->arp_target_ip, (void *)arp_data + 16, 4);
+
+        // Check if sender IP is blocked
+        __u32 arp_ip = e->arp_sender_ip;
+        __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &arp_ip);
+        if (blocked_ip) {
+            emit_dropped_event(e->arp_sender_ip, e->arp_sender_mac);
+            bpf_ringbuf_discard(e, 0);
+            return XDP_DROP;
+        }
+
+        bpf_ringbuf_submit(e, 0);
+        return XDP_PASS;
+    }
+    else if (eth->h_proto != __constant_htons(ETH_P_IP))
+    {
+        return XDP_PASS;
+    }
+
+    // Parse IP
+    struct iphdr *iph = (void *)(eth + 1);
+    if ((void *)(iph + 1) > data_end)
+        return XDP_PASS;
+
+    // Check IP
+    __u32 src_ip = iph->saddr;
+    __u8 *blocked_ip = bpf_map_lookup_elem(&blocked_ips, &src_ip);
+    if (blocked_ip) {
+               // drop immediately if blocked
+
+        //print function that prints to sudo cat /sys/kernel/debug/tracing/trace_pipe
+        //bpf_printk("Dropping packet from IP: %pI4\n", &iph->saddr);
+        emit_dropped_event(iph->saddr, eth->h_source);
+        return XDP_DROP;
+    }
+
+
+    
+    // --- Start Ring Buffer Handling ---
+
+    // Reserve space in ring buffer for the incoming packet 
+    struct event_t *e = bpf_ringbuf_reserve(&events, sizeof(struct event_t), 0);
+    if (!e)
+        return XDP_PASS;
+
+    init_common_event(e, eth);
+
+    // Fill base event data
+    e->src_ip = iph->saddr;
+    e->dst_ip = iph->daddr;
+    e->protocol = iph->protocol;
+    e->ttl = iph->ttl;
+    e->ip_total_length = bpf_ntohs(iph->tot_len);
+
+    // Parse TCP/UDP ports
+    if (iph->protocol == IPPROTO_TCP)
+    {
+        // Calculate the address of the TCP header
+        struct tcphdr *tcp = (void *)iph + (iph->ihl * 4);
+        void *tcp_end = (void *)tcp + sizeof(struct tcphdr);
+
+        // Explicitly check if the entire standard TCP header (20 bytes) fits
+        if (tcp_end <= data_end)
+        {
+            e->src_port = tcp->source;
+            e->dst_port = tcp->dest;
+            // TCP flags live in byte 13 of the TCP header.
+            e->tcp_flags = *((__u8*)tcp + 13);
+
+            // check if port is blocked
+            __u16 dport = tcp->dest;
+            if (bpf_map_lookup_elem(&blocked_ports, &dport))
+            {
+                emit_dropped_event(iph->saddr, eth->h_source);
+                bpf_ringbuf_discard(e, 0);
+                return XDP_DROP;
+            }
+
+            // Successfully processed, submit and pass
+            bpf_ringbuf_submit(e, 0);
+            return XDP_PASS;
+        }
+
+        bpf_ringbuf_discard(e, 0);
+        return XDP_PASS;
+    }
+    else if (iph->protocol == IPPROTO_UDP)
+    {
+        struct udphdr *udp = (void *)iph + (iph->ihl * 4);
+        void *udp_end = (void *)udp + sizeof(struct udphdr);
+        
+        // Explicitly check if the entire standard UDP header (8 bytes) fits
+        if (udp_end <= data_end) {
+            e->src_port = udp->source;
+            e->dst_port = udp->dest;
+            e->udp_length = bpf_ntohs(udp->len);
+
+            __u16 dport = udp->dest;
+            if (bpf_map_lookup_elem(&blocked_ports, &dport))
+            {
+                emit_dropped_event(iph->saddr, eth->h_source);
+                bpf_ringbuf_discard(e, 0);
+                return XDP_DROP;
+            }
+
+            // Successfully processed, submit and pass
+            bpf_ringbuf_submit(e, 0);
+            return XDP_PASS;
+        }
+
+        bpf_ringbuf_discard(e, 0);
+        return XDP_PASS;
+    }
+
+    bpf_ringbuf_discard(e, 0);
+    return XDP_PASS;
+}
+
+char _license[] SEC("license") = "GPL";

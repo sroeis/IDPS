@@ -5,7 +5,7 @@
 
 int main()
 {
-    DatabaseManager db("host=127.0.0.1 dbname=idpsdb user=idps password=idps123", 3);
+    DatabaseManager db("host=127.0.0.1 dbname=idpsdb user=idps password=idps123", 6);
 
     if (!db.is_healthy()) {
         std::cerr << "Database unreachable, exiting\n";
