@@ -1,14 +1,16 @@
 #pragma once
-#include <iostream>
 #include <string>
+
 struct Signature
 {
-    int id;
+    int id = 0;
     std::string name;
-    std::string protocol;  // "TCP", "UDP", "ICMP", "ARP", or empty for all
-    bool isEnabled;
+    std::string protocol;
+    bool isEnabled = true;
     bool useDynamicThreshold = false;
-    std::string action;    // "ALERT", "BLOCK", "DROP", "LOG"
-    int threshold_count;
-    int threshold_window_seconds;
+    std::string action = "ALERT";
+    int threshold_count = 1;
+    int threshold_window_seconds = 60;
+    int min_confidence = 70;
+    int cooldown_seconds = 300;
 };

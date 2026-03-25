@@ -1,4 +1,16 @@
-// we want to detect if the user tries to join a wifi network and see if there is an evil twin and do something.
-// we also want to periodically see if there an evil twin and also maybe see if theres a way to detect when the pc 
-// detects a new wifi network and in that case also check for evil twin.
-// see this video it helps a bit https://www.youtube.com/watch?v=dZwbb42pdtg
+#pragma once
+#include <chrono>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "DetectionTypes.h"
+#include "Signature.h"
+#include "../database/DatabaseManager.h"
+
+class EvilTwinDetector {
+public:
+    std::vector<Finding> Evaluate(const DetectionContext& context, const Signature& sig, const std::vector<DatabaseManager::WifiProfile>& profiles);
+
+private:
+    std::unordered_map<std::string, std::chrono::steady_clock::time_point> ssid_churn_;
+};

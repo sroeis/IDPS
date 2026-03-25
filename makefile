@@ -23,9 +23,15 @@ SRCS = \
     main.cpp \
     xdp/src/xdp_loader.cpp \
     database/DatabaseManager.cpp \
-	detection/SignatureEngine.cpp \
-	detection/ArpDetector.cpp \
-	alerts/AlertManager.cpp
+    detection/SignatureEngine.cpp \
+    detection/DetectionUtils.cpp \
+    detection/ArpDetector.cpp \
+    detection/DnsDetector.cpp \
+    detection/DhcpDetector.cpp \
+    detection/DoSDetector.cpp \
+    detection/IpDetector.cpp \
+    detection/EvilTwinDetector.cpp \
+    alerts/AlertManager.cpp
 
 TARGET = idps
 

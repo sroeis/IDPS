@@ -17,7 +17,7 @@ const TAB_ITEMS = [
   { id: 'overview', label: 'Overview' },
   { id: 'controls', label: 'Controls' },
   { id: 'signatures', label: 'Signatures' },
-  { id: 'activity', label: 'Alerts & Logs' },
+  { id: 'activity', label: 'Findings & Logs' },
 ];
 
 const emptySignatureForm = {
@@ -28,6 +28,29 @@ const emptySignatureForm = {
   action: 'ALERT',
   threshold_count: 1,
   threshold_window_seconds: 60,
+  min_confidence: 70,
+  cooldown_seconds: 300,
+};
+
+const emptyBaselineForm = {
+  interface_name: '',
+  local_ip: '',
+  prefix_length: 0,
+  local_mac: '',
+  gateway_ip: '',
+  gateway_mac: '',
+  trusted_dns_servers: '',
+  trusted_dhcp_server: '',
+};
+
+const emptyWifiForm = {
+  interface_name: '',
+  ssid: '',
+  bssid: '',
+  security_mode: '',
+  channel_history: '',
+  rssi_history_summary: '',
+  is_approved: true,
 };
 
 function App() {
@@ -37,19 +60,26 @@ function App() {
 
   const [rows, setRows] = useState([]);
   const [signatures, setSignatures] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [logs, setLogs] = useState([]);
+  const [findings, setFindings] = useState([]);
+  const [networkBaselines, setNetworkBaselines] = useState([]);
+  const [wifiProfiles, setWifiProfiles] = useState([]);
+  const [droppedRows, setDroppedRows] = useState([]);
+  const [droppedSeries, setDroppedSeries] = useState([]);
+  const [packetSeries, setPacketSeries] = useState([]);
+
   const [signatureForm, setSignatureForm] = useState(emptySignatureForm);
   const [editingSignatureId, setEditingSignatureId] = useState(null);
+  const [baselineForm, setBaselineForm] = useState(emptyBaselineForm);
+  const [editingBaselineKey, setEditingBaselineKey] = useState('');
+  const [wifiForm, setWifiForm] = useState(emptyWifiForm);
+  const [editingWifiKey, setEditingWifiKey] = useState('');
 
   const [savedEmail, setSavedEmail] = useState('');
   const [emailDraft, setEmailDraft] = useState('');
   const [emailDirty, setEmailDirty] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
-
-  const [droppedRows, setDroppedRows] = useState([]);
-  const [droppedSeries, setDroppedSeries] = useState([]);
-  const [packetSeries, setPacketSeries] = useState([]);
-  const [alerts, setAlerts] = useState([]);
-  const [logs, setLogs] = useState([]);
 
   const [type, setType] = useState('ip');
   const [value, setValue] = useState('');
@@ -60,17 +90,23 @@ function App() {
     [signatures]
   );
   const isTrafficSpikeForm = signatureForm.name === 'Traffic Spike Rate';
+  const approvedWifiProfiles = useMemo(
+    () => wifiProfiles.filter((profile) => profile.is_approved),
+    [wifiProfiles]
+  );
 
   const summaryCards = useMemo(() => {
     const recentDropCount = droppedRows.reduce((sum, row) => sum + Number(row.drop_count || 0), 0);
-    const latestPacketCount = packetSeries.at(-1)?.count || 0;
+    const latestPacketCount = packetSeries.length ? packetSeries[packetSeries.length - 1].count : 0;
     return [
-      { label: 'Active blocks', value: rows.length, hint: 'IP / MAC / port blacklist entries' },
-      { label: 'Recent dropped', value: recentDropCount, hint: 'Sum of visible drop buckets' },
-      { label: 'Latest packets/min', value: latestPacketCount, hint: 'Most recent overall traffic bucket' },
-      { label: 'Recent alerts', value: alerts.length, hint: 'Latest persisted alert events' },
+      { label: 'Active blocks', value: rows.length, hint: 'Runtime blacklist entries currently enforced' },
+      { label: 'Detector findings', value: findings.length, hint: 'Most recent persisted confidence-scored findings' },
+      { label: 'Latest packets/min', value: latestPacketCount, hint: 'Most recent packet bucket from the capture loop' },
+      { label: 'Approved Wi-Fi profiles', value: approvedWifiProfiles.length, hint: 'Trusted SSID/BSSID combinations stored in baseline data' },
+      { label: 'Recent dropped', value: recentDropCount, hint: 'Visible dropped-packet bucket total on this screen' },
+      { label: 'Recent alerts', value: alerts.length, hint: 'Latest persisted alert records' },
     ];
-  }, [alerts.length, droppedRows, packetSeries, rows.length]);
+  }, [alerts.length, approvedWifiProfiles.length, droppedRows, findings.length, packetSeries, rows.length]);
 
   const fetchJson = async (pathValue) => {
     const response = await fetch(`${API_BASE}${pathValue}`);
@@ -96,6 +132,9 @@ function App() {
         packetSeriesData,
         alertsData,
         logsData,
+        findingsData,
+        baselineData,
+        wifiData,
       ] = await Promise.all([
         fetchJson('/blacklist'),
         fetchJson('/signatures'),
@@ -103,8 +142,11 @@ function App() {
         fetchJson(`/dropped-packets?limit=${DROPPED_LIMIT}&offset=0`),
         fetchJson(`/dropped-packets/series?minutes=${SERIES_MINUTES}`),
         fetchJson(`/packet-stats/series?minutes=${SERIES_MINUTES}`),
-        fetchJson('/alerts?limit=8'),
-        fetchJson('/logs?limit=10'),
+        fetchJson('/alerts?limit=10'),
+        fetchJson('/logs?limit=12'),
+        fetchJson('/detector-findings?limit=12'),
+        fetchJson('/network/baselines'),
+        fetchJson('/wifi/profiles'),
       ]);
 
       setRows(blacklistData);
@@ -118,11 +160,16 @@ function App() {
       setPacketSeries(packetSeriesData);
       setAlerts(alertsData);
       setLogs(logsData);
+      setFindings(findingsData);
+      setNetworkBaselines(baselineData);
+      setWifiProfiles(wifiData);
       setDroppedOffset(0);
     } catch (err) {
       setError(err.message || 'Failed to load dashboard');
     } finally {
-      if (showLoader) setLoading(false);
+      if (showLoader) {
+        setLoading(false);
+      }
     }
   };
 
@@ -135,6 +182,16 @@ function App() {
   const resetSignatureForm = () => {
     setSignatureForm(emptySignatureForm);
     setEditingSignatureId(null);
+  };
+
+  const resetBaselineForm = () => {
+    setBaselineForm(emptyBaselineForm);
+    setEditingBaselineKey('');
+  };
+
+  const resetWifiForm = () => {
+    setWifiForm(emptyWifiForm);
+    setEditingWifiKey('');
   };
 
   const loadMoreDropped = async () => {
@@ -242,6 +299,8 @@ function App() {
       id: editingSignatureId,
       threshold_count: Number(signatureForm.threshold_count),
       threshold_window_seconds: Number(signatureForm.threshold_window_seconds),
+      min_confidence: Number(signatureForm.min_confidence),
+      cooldown_seconds: Number(signatureForm.cooldown_seconds),
       use_dynamic_threshold: Boolean(signatureForm.use_dynamic_threshold),
     };
 
@@ -271,6 +330,8 @@ function App() {
       action: signature.action,
       threshold_count: signature.threshold_count,
       threshold_window_seconds: signature.threshold_window_seconds,
+      min_confidence: signature.min_confidence ?? 70,
+      cooldown_seconds: signature.cooldown_seconds ?? 300,
     });
   };
 
@@ -340,6 +401,90 @@ function App() {
     }
   };
 
+  const saveBaseline = async (event) => {
+    event.preventDefault();
+    if (!baselineForm.interface_name.trim()) {
+      window.alert('Interface name is required');
+      return;
+    }
+
+    const payload = {
+      ...baselineForm,
+      prefix_length: Number(baselineForm.prefix_length) || 0,
+      trusted_dns_servers: baselineForm.trusted_dns_servers
+        .split(',')
+        .map((entry) => entry.trim())
+        .filter(Boolean),
+    };
+
+    const response = await fetch(`${API_BASE}/network/baselines`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(`Failed to save baseline: ${data.error || 'unknown error'}`);
+      return;
+    }
+
+    resetBaselineForm();
+    loadDashboard(false);
+  };
+
+  const startBaselineEdit = (baseline) => {
+    setEditingBaselineKey(baseline.interface_name);
+    setBaselineForm({
+      interface_name: baseline.interface_name || '',
+      local_ip: baseline.local_ip || '',
+      prefix_length: baseline.prefix_length || 0,
+      local_mac: baseline.local_mac || '',
+      gateway_ip: baseline.gateway_ip || '',
+      gateway_mac: baseline.gateway_mac || '',
+      trusted_dns_servers: Array.isArray(baseline.trusted_dns_servers)
+        ? baseline.trusted_dns_servers.join(', ')
+        : '',
+      trusted_dhcp_server: baseline.trusted_dhcp_server || '',
+    });
+  };
+
+  const saveWifiProfile = async (event) => {
+    event.preventDefault();
+    if (!wifiForm.interface_name.trim() || !wifiForm.ssid.trim() || !wifiForm.bssid.trim()) {
+      window.alert('Interface name, SSID, and BSSID are required');
+      return;
+    }
+
+    const response = await fetch(`${API_BASE}/wifi/profiles`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(wifiForm),
+    });
+
+    if (!response.ok) {
+      const data = await response.json().catch(() => ({}));
+      window.alert(`Failed to save Wi-Fi profile: ${data.error || 'unknown error'}`);
+      return;
+    }
+
+    resetWifiForm();
+    loadDashboard(false);
+  };
+
+  const startWifiEdit = (profile) => {
+    setEditingWifiKey(`${profile.interface_name}|${profile.ssid}|${profile.bssid}`);
+    setWifiForm({
+      interface_name: profile.interface_name || '',
+      ssid: profile.ssid || '',
+      bssid: profile.bssid || '',
+      security_mode: profile.security_mode || '',
+      channel_history: profile.channel_history || '',
+      rssi_history_summary: profile.rssi_history_summary || '',
+      is_approved: Boolean(profile.is_approved),
+    });
+  };
+
   const formatChartTime = (iso) => {
     const parsed = new Date(iso);
     if (Number.isNaN(parsed.getTime())) return iso;
@@ -357,6 +502,19 @@ function App() {
     return parts.length ? parts.join(' / ') : 'Unknown';
   };
 
+  const summarizeEvidence = (evidence) => {
+    if (!evidence) return '-';
+    try {
+      const parsed = JSON.parse(evidence);
+      return Object.entries(parsed)
+        .slice(0, 4)
+        .map(([key, val]) => `${key}=${Array.isArray(val) ? val.join('|') : String(val)}`)
+        .join(' · ');
+    } catch (_err) {
+      return String(evidence);
+    }
+  };
+
   if (loading) {
     return <div className="app-shell loading-state">Loading dashboard...</div>;
   }
@@ -368,27 +526,30 @@ function App() {
           <p className="eyebrow">IDPS Command Center</p>
           <h1>System dashboard</h1>
         </div>
-        <div className="topbar-meta">
+        <div className="topbar-meta topbar-meta-wide">
           <div>
             <span className="meta-label">Spike threshold</span>
             <strong>
               {trafficSpikeSignature
                 ? trafficSpikeSignature.use_dynamic_threshold
-                  ? 'Dynamic (3x avg)'
-                  : `${trafficSpikeSignature.threshold_count}/min`
+                  ? 'Dynamic (3x EWMA)'
+                  : `${trafficSpikeSignature.threshold_count}/${trafficSpikeSignature.threshold_window_seconds}s`
                 : 'Not configured'}
             </strong>
             <p className="meta-note">
               {trafficSpikeSignature
-                ? trafficSpikeSignature.use_dynamic_threshold
-                  ? 'Dynamic mode: recalculated every minute to 3x average packets/minute.'
-                  : 'Static mode: uses the saved threshold count.'
+                ? `Min confidence ${trafficSpikeSignature.min_confidence} with ${trafficSpikeSignature.cooldown_seconds}s cooldown.`
                 : 'Traffic spike signature is not configured.'}
             </p>
           </div>
           <div>
             <span className="meta-label">Alert email</span>
             <strong>{savedEmail || 'Not set'}</strong>
+          </div>
+          <div>
+            <span className="meta-label">Baselines</span>
+            <strong>{networkBaselines.length} network / {wifiProfiles.length} Wi-Fi</strong>
+            <p className="meta-note">Trusted gateway, DNS, DHCP, SSID, and BSSID records.</p>
           </div>
         </div>
       </header>
@@ -463,28 +624,30 @@ function App() {
           <section className="panel table-panel">
             <div className="panel-header">
               <div>
-                <h2>Recent drop buckets</h2>
-                <p>Rows show IP and/or MAC identities for each minute bucket.</p>
+                <h2>Recent detector findings</h2>
+                <p>Confidence-scored detections with parsed evidence snapshots.</p>
               </div>
-              <button type="button" className="secondary-button" onClick={loadMoreDropped}>
-                Load more
-              </button>
             </div>
             <div className="table-wrap compact">
               <table>
                 <thead>
                   <tr>
                     <th>Time</th>
+                    <th>Attack</th>
+                    <th>Confidence</th>
                     <th>Source</th>
-                    <th>Drops</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {droppedRows.map((row) => (
-                    <tr key={row.id}>
-                      <td>{formatDateTime(row.bucket_start)}</td>
-                      <td>{formatIdentity(row.src_ip, row.src_mac)}</td>
-                      <td>{row.drop_count}</td>
+                  {findings.map((finding) => (
+                    <tr key={finding.id}>
+                      <td>{formatDateTime(finding.created_at)}</td>
+                      <td>
+                        <strong>{finding.signature_name || `Attack ${finding.attack_id}`}</strong>
+                        <span className="row-subtitle">{finding.message}</span>
+                      </td>
+                      <td>{finding.confidence}</td>
+                      <td>{formatIdentity(finding.src_ip, finding.src_mac)}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -496,7 +659,7 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>Recent alerts</h2>
-                <p>Persisted alert events from the detection pipeline.</p>
+                <p>Persisted alert events generated after confidence and cooldown checks.</p>
               </div>
             </div>
             <div className="table-wrap compact">
@@ -567,7 +730,7 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>Alert routing</h2>
-                <p>Configure or remove the destination for email notifications.</p>
+                <p>Configure the email destination for alert notifications.</p>
               </div>
             </div>
             <div className="stack-form">
@@ -600,6 +763,196 @@ function App() {
                   Reset
                 </button>
               </div>
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Network baseline</h2>
+                <p>Trusted gateway, resolver, DHCP, and local interface context.</p>
+              </div>
+            </div>
+            <form className="stack-form" onSubmit={saveBaseline}>
+              <div className="two-column-form">
+                <label>
+                  Interface name
+                  <input
+                    value={baselineForm.interface_name}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, interface_name: event.target.value }))}
+                    placeholder="eth0"
+                  />
+                </label>
+                <label>
+                  Prefix length
+                  <input
+                    type="number"
+                    min={0}
+                    max={32}
+                    value={baselineForm.prefix_length}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, prefix_length: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  Local IP
+                  <input
+                    value={baselineForm.local_ip}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, local_ip: event.target.value }))}
+                    placeholder="192.168.1.10"
+                  />
+                </label>
+                <label>
+                  Local MAC
+                  <input
+                    value={baselineForm.local_mac}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, local_mac: event.target.value }))}
+                    placeholder="aa:bb:cc:dd:ee:ff"
+                  />
+                </label>
+                <label>
+                  Gateway IP
+                  <input
+                    value={baselineForm.gateway_ip}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, gateway_ip: event.target.value }))}
+                    placeholder="192.168.1.1"
+                  />
+                </label>
+                <label>
+                  Gateway MAC
+                  <input
+                    value={baselineForm.gateway_mac}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, gateway_mac: event.target.value }))}
+                    placeholder="aa:bb:cc:dd:ee:ff"
+                  />
+                </label>
+                <label>
+                  Trusted DNS servers
+                  <input
+                    value={baselineForm.trusted_dns_servers}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, trusted_dns_servers: event.target.value }))}
+                    placeholder="8.8.8.8, 1.1.1.1"
+                  />
+                </label>
+                <label>
+                  Trusted DHCP server
+                  <input
+                    value={baselineForm.trusted_dhcp_server}
+                    onChange={(event) => setBaselineForm((prev) => ({ ...prev, trusted_dhcp_server: event.target.value }))}
+                    placeholder="192.168.1.1"
+                  />
+                </label>
+              </div>
+              <div className="button-row">
+                <button type="submit">{editingBaselineKey ? 'Save baseline' : 'Create baseline'}</button>
+                {editingBaselineKey ? (
+                  <button type="button" className="ghost-button" onClick={resetBaselineForm}>
+                    Cancel edit
+                  </button>
+                ) : null}
+              </div>
+            </form>
+            <div className="selection-list">
+              {networkBaselines.map((baseline) => (
+                <button
+                  key={baseline.interface_name}
+                  type="button"
+                  className="selection-item"
+                  onClick={() => startBaselineEdit(baseline)}
+                >
+                  <strong>{baseline.interface_name}</strong>
+                  <span>{baseline.gateway_ip || 'No gateway'} / {(baseline.trusted_dns_servers || []).join(', ') || 'No DNS baseline'}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <section className="panel">
+            <div className="panel-header">
+              <div>
+                <h2>Wi-Fi profile</h2>
+                <p>Store approved SSID and BSSID combinations for Evil Twin detection.</p>
+              </div>
+            </div>
+            <form className="stack-form" onSubmit={saveWifiProfile}>
+              <div className="two-column-form">
+                <label>
+                  Interface name
+                  <input
+                    value={wifiForm.interface_name}
+                    onChange={(event) => setWifiForm((prev) => ({ ...prev, interface_name: event.target.value }))}
+                    placeholder="wlan0"
+                  />
+                </label>
+                <label>
+                  SSID
+                  <input
+                    value={wifiForm.ssid}
+                    onChange={(event) => setWifiForm((prev) => ({ ...prev, ssid: event.target.value }))}
+                    placeholder="OfficeWiFi"
+                  />
+                </label>
+                <label>
+                  BSSID
+                  <input
+                    value={wifiForm.bssid}
+                    onChange={(event) => setWifiForm((prev) => ({ ...prev, bssid: event.target.value }))}
+                    placeholder="aa:bb:cc:dd:ee:ff"
+                  />
+                </label>
+                <label>
+                  Security mode
+                  <input
+                    value={wifiForm.security_mode}
+                    onChange={(event) => setWifiForm((prev) => ({ ...prev, security_mode: event.target.value }))}
+                    placeholder="WPA2"
+                  />
+                </label>
+                <label>
+                  Channel history
+                  <input
+                    value={wifiForm.channel_history}
+                    onChange={(event) => setWifiForm((prev) => ({ ...prev, channel_history: event.target.value }))}
+                    placeholder="1,6,11"
+                  />
+                </label>
+                <label>
+                  RSSI summary
+                  <input
+                    value={wifiForm.rssi_history_summary}
+                    onChange={(event) => setWifiForm((prev) => ({ ...prev, rssi_history_summary: event.target.value }))}
+                    placeholder="-52 avg"
+                  />
+                </label>
+              </div>
+              <label className="checkbox-row">
+                <input
+                  type="checkbox"
+                  checked={wifiForm.is_approved}
+                  onChange={(event) => setWifiForm((prev) => ({ ...prev, is_approved: event.target.checked }))}
+                />
+                Approved profile
+              </label>
+              <div className="button-row">
+                <button type="submit">{editingWifiKey ? 'Save profile' : 'Create profile'}</button>
+                {editingWifiKey ? (
+                  <button type="button" className="ghost-button" onClick={resetWifiForm}>
+                    Cancel edit
+                  </button>
+                ) : null}
+              </div>
+            </form>
+            <div className="selection-list">
+              {wifiProfiles.map((profile) => (
+                <button
+                  key={`${profile.interface_name}|${profile.ssid}|${profile.bssid}`}
+                  type="button"
+                  className="selection-item"
+                  onClick={() => startWifiEdit(profile)}
+                >
+                  <strong>{profile.ssid}</strong>
+                  <span>{profile.bssid} · {profile.interface_name} · {profile.is_approved ? 'Approved' : 'Observed only'}</span>
+                </button>
+              ))}
             </div>
           </section>
 
@@ -642,7 +995,7 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>{editingSignatureId ? 'Edit signature' : 'Add signature'}</h2>
-                <p>{editingSignatureId ? 'Update the selected detection rule.' : 'Create a new detection or alert rule.'}</p>
+                <p>Configure thresholds, confidence gates, cooldowns, and actions.</p>
               </div>
             </div>
             <form className="stack-form" onSubmit={submitSignature}>
@@ -698,6 +1051,25 @@ function App() {
                     onChange={(event) => setSignatureForm((prev) => ({ ...prev, threshold_window_seconds: event.target.value }))}
                   />
                 </label>
+                <label>
+                  Min confidence
+                  <input
+                    type="number"
+                    min={0}
+                    max={100}
+                    value={signatureForm.min_confidence}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, min_confidence: event.target.value }))}
+                  />
+                </label>
+                <label>
+                  Cooldown seconds
+                  <input
+                    type="number"
+                    min={1}
+                    value={signatureForm.cooldown_seconds}
+                    onChange={(event) => setSignatureForm((prev) => ({ ...prev, cooldown_seconds: event.target.value }))}
+                  />
+                </label>
               </div>
               <label className="checkbox-row">
                 <input
@@ -720,8 +1092,8 @@ function App() {
               {isTrafficSpikeForm ? (
                 <p>
                   {signatureForm.use_dynamic_threshold
-                    ? "Threshold count is recalculated every minute to 3x average packets/minute."
-                    : "Threshold count is used as a fixed static packets-per-minute trigger."}
+                    ? 'Threshold count is recalculated from the runtime EWMA baseline.'
+                    : 'Threshold count is used as a fixed packets-per-window trigger.'}
                 </p>
               ) : null}
               <div className="button-row">
@@ -739,7 +1111,7 @@ function App() {
             <div className="panel-header">
               <div>
                 <h2>Active signatures</h2>
-                <p>Traffic Spike Rate can use either a dynamic threshold or a fixed static threshold.</p>
+                <p>Attack id 4 is now DNS Spoofing, with confidence and cooldown controls exposed.</p>
               </div>
             </div>
             <div className="table-wrap tall">
@@ -750,8 +1122,9 @@ function App() {
                     <th>Protocol</th>
                     <th>Action</th>
                     <th>Threshold</th>
+                    <th>Confidence</th>
+                    <th>Cooldown</th>
                     <th>Status</th>
-                    <th>Threshold mode</th>
                     <th />
                   </tr>
                 </thead>
@@ -763,9 +1136,14 @@ function App() {
                         <td>{sig.name}</td>
                         <td>{sig.protocol || 'ALL'}</td>
                         <td>{sig.action}</td>
-                        <td>{sig.name === 'Traffic Spike Rate' && sig.use_dynamic_threshold ? `Dynamic / ${sig.threshold_window_seconds}s` : `${sig.threshold_count} / ${sig.threshold_window_seconds}s`}</td>
+                        <td>
+                          {sig.name === 'Traffic Spike Rate' && sig.use_dynamic_threshold
+                            ? `Dynamic / ${sig.threshold_window_seconds}s`
+                            : `${sig.threshold_count} / ${sig.threshold_window_seconds}s`}
+                        </td>
+                        <td>{sig.min_confidence}</td>
+                        <td>{sig.cooldown_seconds}s</td>
                         <td>{sig.is_enabled ? 'Enabled' : 'Disabled'}</td>
-                        <td>{sig.name === 'Traffic Spike Rate' ? (sig.use_dynamic_threshold ? 'Dynamic' : 'Static') : 'N/A'}</td>
                         <td>
                           <div className="inline-actions">
                             <button type="button" className="secondary-button" onClick={() => startSignatureEdit(sig)}>
@@ -793,11 +1171,47 @@ function App() {
 
       {activeTab === 'activity' ? (
         <section className="content-grid activity-grid">
+          <section className="panel table-panel panel-span-2">
+            <div className="panel-header">
+              <div>
+                <h2>Detector findings</h2>
+                <p>Structured findings with evidence captured before action routing and cooldown suppression.</p>
+              </div>
+            </div>
+            <div className="table-wrap tall">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Time</th>
+                    <th>Attack</th>
+                    <th>Confidence</th>
+                    <th>Source</th>
+                    <th>Evidence</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {findings.map((finding) => (
+                    <tr key={finding.id}>
+                      <td>{formatDateTime(finding.created_at)}</td>
+                      <td>
+                        <strong>{finding.signature_name || `Attack ${finding.attack_id}`}</strong>
+                        <span className="row-subtitle">{finding.message}</span>
+                      </td>
+                      <td>{finding.confidence}</td>
+                      <td>{formatIdentity(finding.src_ip, finding.src_mac)}</td>
+                      <td className="table-note">{summarizeEvidence(finding.evidence_json)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
           <section className="panel table-panel">
             <div className="panel-header">
               <div>
                 <h2>Alerts table</h2>
-                <p>All alert rows persisted by the backend and native pipeline.</p>
+                <p>Alerts emitted after signatures pass confidence and cooldown checks.</p>
               </div>
             </div>
             <div className="table-wrap tall">

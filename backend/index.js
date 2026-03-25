@@ -24,11 +24,61 @@ function toPositiveInt(value, fallback, max) {
   return Math.min(Math.floor(parsed), max);
 }
 
+function toBoundedInt(value, fallback, min, max) {
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, Math.floor(parsed)));
+}
+
+function parseCsv(value) {
+  if (!value) return [];
+  return String(value)
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+}
+
+function toCsv(value) {
+  if (Array.isArray(value)) {
+    return value.map((entry) => String(entry).trim()).filter(Boolean).join(',');
+  }
+  if (value == null) return null;
+  return String(value).trim();
+}
+
 function formatSeriesRows(rows) {
   return rows.map((row) => ({
     t: row.bucket_time instanceof Date ? row.bucket_time.toISOString() : String(row.bucket_time),
     count: Number(row.count),
   }));
+}
+
+function normalizeBaselineRow(row) {
+  return {
+    ...row,
+    trusted_dns_servers: parseCsv(row.trusted_dns_servers),
+  };
+}
+
+function normalizeSignaturePayload(body = {}) {
+  const tc = toPositiveInt(body.threshold_count, 1, 1000000);
+  const tw = toPositiveInt(body.threshold_window_seconds, 60, 86400);
+  const minConfidence = toBoundedInt(body.min_confidence, 70, 0, 100);
+  const cooldownSeconds = toPositiveInt(body.cooldown_seconds, 300, 86400);
+  const protocolValue = body.protocol && String(body.protocol).trim() !== '' ? String(body.protocol).trim() : null;
+  const isEnabledValue = typeof body.is_enabled === 'boolean' ? body.is_enabled : true;
+  const useDynamicThresholdValue = typeof body.use_dynamic_threshold === 'boolean' ? body.use_dynamic_threshold : false;
+  return {
+    name: body.name,
+    protocolValue,
+    isEnabledValue,
+    useDynamicThresholdValue,
+    action: body.action,
+    tc,
+    tw,
+    minConfidence,
+    cooldownSeconds,
+  };
 }
 
 app.get('/api/blacklist', async (req, res) => {
@@ -102,10 +152,11 @@ app.get('/api/signatures', async (req, res) => {
   const client = await pool.connect();
   try {
     const result = await client.query(
-      `SELECT id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds,
+      `SELECT id, name, protocol, is_enabled, use_dynamic_threshold, action,
+              threshold_count, threshold_window_seconds, min_confidence, cooldown_seconds,
               created_at, updated_at
        FROM signatures
-       ORDER BY CASE WHEN name = $1 THEN 0 ELSE 1 END, id DESC;`,
+       ORDER BY CASE WHEN name = $1 THEN 0 ELSE 1 END, id ASC;`,
       [TRAFFIC_SPIKE_SIGNATURE_NAME]
     );
     res.json(result.rows);
@@ -120,16 +171,7 @@ app.get('/api/signatures', async (req, res) => {
 app.post('/api/signatures', async (req, res) => {
   const client = await pool.connect();
   try {
-    const {
-      name,
-      protocol,
-      is_enabled,
-      use_dynamic_threshold,
-      action,
-      threshold_count,
-      threshold_window_seconds,
-    } = req.body || {};
-
+    const { name, action } = req.body || {};
     if (!name || !action) {
       return res.status(400).json({ error: 'name and action are required' });
     }
@@ -139,26 +181,30 @@ app.post('/api/signatures', async (req, res) => {
       return res.status(400).json({ error: 'Invalid action' });
     }
 
-    const tc = Number(threshold_count);
-    const tw = Number(threshold_window_seconds);
-    if (!Number.isFinite(tc) || tc < 1 || !Number.isFinite(tw) || tw < 1) {
-      return res.status(400).json({ error: 'threshold_count and threshold_window_seconds must be >= 1' });
-    }
-
-    const protocolValue = protocol && String(protocol).trim() !== '' ? String(protocol).trim() : null;
-    const isEnabledValue = typeof is_enabled === 'boolean' ? is_enabled : true;
-    const useDynamicThresholdValue = typeof use_dynamic_threshold === 'boolean' ? use_dynamic_threshold : false;
-
+    const normalized = normalizeSignaturePayload(req.body);
     const nextIdRes = await client.query('SELECT COALESCE(MAX(id), 0) + 1 AS next_id FROM signatures;');
     const nextId = nextIdRes.rows[0].next_id;
 
     const insertRes = await client.query(
       `INSERT INTO signatures
-          (id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds)
+          (id, name, protocol, is_enabled, use_dynamic_threshold, action,
+           threshold_count, threshold_window_seconds, min_confidence, cooldown_seconds)
        VALUES
-          ($1, $2, $3, $4, $5, $6, $7, $8)
-       RETURNING id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds;`,
-      [nextId, name, protocolValue, isEnabledValue, useDynamicThresholdValue, action, tc, tw]
+          ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+       RETURNING id, name, protocol, is_enabled, use_dynamic_threshold, action,
+                 threshold_count, threshold_window_seconds, min_confidence, cooldown_seconds;`,
+      [
+        nextId,
+        normalized.name,
+        normalized.protocolValue,
+        normalized.isEnabledValue,
+        normalized.useDynamicThresholdValue,
+        normalized.action,
+        normalized.tc,
+        normalized.tw,
+        normalized.minConfidence,
+        normalized.cooldownSeconds,
+      ]
     );
 
     res.status(201).json(insertRes.rows[0]);
@@ -173,17 +219,7 @@ app.post('/api/signatures', async (req, res) => {
 app.put('/api/signatures', async (req, res) => {
   const client = await pool.connect();
   try {
-    const {
-      id,
-      name,
-      protocol,
-      is_enabled,
-      use_dynamic_threshold,
-      action,
-      threshold_count,
-      threshold_window_seconds,
-    } = req.body || {};
-
+    const { id, name, action } = req.body || {};
     if (!id || !name || !action) {
       return res.status(400).json({ error: 'id, name and action are required' });
     }
@@ -193,16 +229,7 @@ app.put('/api/signatures', async (req, res) => {
       return res.status(400).json({ error: 'Invalid action' });
     }
 
-    const tc = Number(threshold_count);
-    const tw = Number(threshold_window_seconds);
-    if (!Number.isFinite(tc) || tc < 1 || !Number.isFinite(tw) || tw < 1) {
-      return res.status(400).json({ error: 'threshold_count and threshold_window_seconds must be >= 1' });
-    }
-
-    const protocolValue = protocol && String(protocol).trim() !== '' ? String(protocol).trim() : null;
-    const isEnabledValue = typeof is_enabled === 'boolean' ? is_enabled : true;
-    const useDynamicThresholdValue = typeof use_dynamic_threshold === 'boolean' ? use_dynamic_threshold : false;
-
+    const normalized = normalizeSignaturePayload(req.body);
     const updateRes = await client.query(
       `UPDATE signatures
        SET name = $2,
@@ -212,10 +239,24 @@ app.put('/api/signatures', async (req, res) => {
            action = $6,
            threshold_count = $7,
            threshold_window_seconds = $8,
+           min_confidence = $9,
+           cooldown_seconds = $10,
            updated_at = NOW()
        WHERE id = $1
-       RETURNING id, name, protocol, is_enabled, use_dynamic_threshold, action, threshold_count, threshold_window_seconds;`,
-      [id, name, protocolValue, isEnabledValue, useDynamicThresholdValue, action, tc, tw]
+       RETURNING id, name, protocol, is_enabled, use_dynamic_threshold, action,
+                 threshold_count, threshold_window_seconds, min_confidence, cooldown_seconds;`,
+      [
+        id,
+        normalized.name,
+        normalized.protocolValue,
+        normalized.isEnabledValue,
+        normalized.useDynamicThresholdValue,
+        normalized.action,
+        normalized.tc,
+        normalized.tw,
+        normalized.minConfidence,
+        normalized.cooldownSeconds,
+      ]
     );
 
     if (updateRes.rowCount === 0) {
@@ -252,6 +293,200 @@ app.delete('/api/signatures', async (req, res) => {
   } catch (err) {
     console.error('Database Error (delete_signature):', err);
     res.status(500).json({ error: err.message, code: err.code });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/network/baselines', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const result = await client.query(
+      `SELECT interface_name,
+              local_ip::text AS local_ip,
+              prefix_length,
+              local_mac::text AS local_mac,
+              gateway_ip::text AS gateway_ip,
+              gateway_mac::text AS gateway_mac,
+              trusted_dns_servers,
+              trusted_dhcp_server::text AS trusted_dhcp_server,
+              updated_at
+       FROM network_baselines
+       ORDER BY interface_name;`
+    );
+    res.json(result.rows.map(normalizeBaselineRow));
+  } catch (err) {
+    console.error('Database Error (get_network_baselines):', err);
+    res.status(500).json({ error: 'Failed to fetch network baselines' });
+  } finally {
+    client.release();
+  }
+});
+
+app.put('/api/network/baselines', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const {
+      interface_name,
+      local_ip,
+      prefix_length,
+      local_mac,
+      gateway_ip,
+      gateway_mac,
+      trusted_dns_servers,
+      trusted_dhcp_server,
+    } = req.body || {};
+
+    if (!interface_name) {
+      return res.status(400).json({ error: 'interface_name is required' });
+    }
+
+    const result = await client.query(
+      `INSERT INTO network_baselines
+          (interface_name, local_ip, prefix_length, local_mac, gateway_ip, gateway_mac, trusted_dns_servers, trusted_dhcp_server, updated_at)
+       VALUES
+          ($1, $2::inet, $3::integer, $4::macaddr, $5::inet, $6::macaddr, $7, $8::inet, NOW())
+       ON CONFLICT (interface_name) DO UPDATE SET
+          local_ip = EXCLUDED.local_ip,
+          prefix_length = EXCLUDED.prefix_length,
+          local_mac = EXCLUDED.local_mac,
+          gateway_ip = EXCLUDED.gateway_ip,
+          gateway_mac = EXCLUDED.gateway_mac,
+          trusted_dns_servers = EXCLUDED.trusted_dns_servers,
+          trusted_dhcp_server = EXCLUDED.trusted_dhcp_server,
+          updated_at = NOW()
+       RETURNING interface_name, local_ip::text AS local_ip, prefix_length,
+                 local_mac::text AS local_mac, gateway_ip::text AS gateway_ip,
+                 gateway_mac::text AS gateway_mac, trusted_dns_servers,
+                 trusted_dhcp_server::text AS trusted_dhcp_server, updated_at;`,
+      [
+        interface_name,
+        local_ip || null,
+        Number(prefix_length) || 0,
+        local_mac || null,
+        gateway_ip || null,
+        gateway_mac || null,
+        toCsv(trusted_dns_servers),
+        trusted_dhcp_server || null,
+      ]
+    );
+
+    res.json(normalizeBaselineRow(result.rows[0]));
+  } catch (err) {
+    console.error('Database Error (upsert_network_baseline):', err);
+    res.status(500).json({ error: err.message, code: err.code });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/wifi/profiles', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const interfaceName = req.query.interface_name ? String(req.query.interface_name) : null;
+    const result = interfaceName
+      ? await client.query(
+          `SELECT id, interface_name, ssid, bssid::text AS bssid, security_mode, channel_history,
+                  rssi_history_summary, is_approved, updated_at
+           FROM wifi_profiles
+           WHERE interface_name = $1
+           ORDER BY is_approved DESC, ssid, bssid;`,
+          [interfaceName]
+        )
+      : await client.query(
+          `SELECT id, interface_name, ssid, bssid::text AS bssid, security_mode, channel_history,
+                  rssi_history_summary, is_approved, updated_at
+           FROM wifi_profiles
+           ORDER BY interface_name, is_approved DESC, ssid, bssid;`
+        );
+
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Database Error (get_wifi_profiles):', err);
+    res.status(500).json({ error: 'Failed to fetch wifi profiles' });
+  } finally {
+    client.release();
+  }
+});
+
+app.put('/api/wifi/profiles', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const {
+      interface_name,
+      ssid,
+      bssid,
+      security_mode,
+      channel_history,
+      rssi_history_summary,
+      is_approved,
+    } = req.body || {};
+
+    if (!interface_name || !ssid || !bssid) {
+      return res.status(400).json({ error: 'interface_name, ssid, and bssid are required' });
+    }
+
+    const result = await client.query(
+      `INSERT INTO wifi_profiles
+          (interface_name, ssid, bssid, security_mode, channel_history, rssi_history_summary, is_approved, updated_at)
+       VALUES
+          ($1, $2, $3::macaddr, $4, $5, $6, $7::boolean, NOW())
+       ON CONFLICT (interface_name, ssid, bssid) DO UPDATE SET
+          security_mode = EXCLUDED.security_mode,
+          channel_history = EXCLUDED.channel_history,
+          rssi_history_summary = EXCLUDED.rssi_history_summary,
+          is_approved = EXCLUDED.is_approved,
+          updated_at = NOW()
+       RETURNING id, interface_name, ssid, bssid::text AS bssid, security_mode,
+                 channel_history, rssi_history_summary, is_approved, updated_at;`,
+      [
+        interface_name,
+        ssid,
+        bssid,
+        security_mode || null,
+        channel_history || null,
+        rssi_history_summary || null,
+        Boolean(is_approved),
+      ]
+    );
+
+    res.json(result.rows[0]);
+  } catch (err) {
+    console.error('Database Error (upsert_wifi_profile):', err);
+    res.status(500).json({ error: err.message, code: err.code });
+  } finally {
+    client.release();
+  }
+});
+
+app.get('/api/detector-findings', async (req, res) => {
+  const client = await pool.connect();
+  try {
+    const limit = toPositiveInt(req.query.limit, 25, 500);
+    const result = await client.query(
+      `SELECT f.id,
+              f.created_at,
+              f.attack_id,
+              s.name AS signature_name,
+              f.confidence,
+              f.message,
+              f.evidence_json,
+              f.src_ip::text AS src_ip,
+              f.src_mac::text AS src_mac,
+              f.dst_ip::text AS dst_ip,
+              f.dst_mac::text AS dst_mac,
+              f.interface_name
+       FROM detector_findings f
+       LEFT JOIN signatures s ON s.id = f.attack_id
+       ORDER BY f.created_at DESC, f.id DESC
+       LIMIT $1;`,
+      [limit]
+    );
+
+    res.json(result.rows);
+  } catch (err) {
+    console.error('Database Error (get_detector_findings):', err);
+    res.status(500).json({ error: 'Failed to fetch detector findings' });
   } finally {
     client.release();
   }

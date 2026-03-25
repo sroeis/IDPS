@@ -1,18 +1,30 @@
-void DetectDnsHijacking(const Packet& packet, const Signature& sig) {
-    if (packet.protocol != IPPROTO_UDP) return;
-    
-    // DNS uses port 53
-    if (packet.dst_port != 53 && packet.src_port != 53) return;
-    
-    // Basic detection: suspicious DNS activity from non-standard sources
-    // This is a simplified version - real DNS hijacking detection is more complex
-    std::string key = packet.src_ip + ":dns";
-    RecordEvent(key);
-    
-    if (CheckThreshold(key, sig.threshold_count, sig.threshold_window_seconds)) {
-        std::ostringstream msg;
-        msg << "Potential DNS Hijacking detected from " << packet.src_ip;
-        
-        TakeAction(sig, packet.src_ip, msg.str());
-    }
-}
+#pragma once
+#include <chrono>
+#include <string>
+#include <unordered_map>
+#include <vector>
+#include "DetectionTypes.h"
+#include "Signature.h"
+#include "../xdp/src/Packet.h"
+
+class DnsDetector {
+public:
+    std::vector<Finding> Process(const Packet& packet, DetectionContext& context, const Signature& sig);
+
+private:
+    struct OutstandingQuery {
+        std::string question;
+        uint16_t qtype = 0;
+        uint16_t local_port = 0;
+        std::string resolver_ip;
+        std::chrono::steady_clock::time_point seen_at{};
+    };
+
+    struct RecentResponse {
+        std::string responder_ip;
+        std::chrono::steady_clock::time_point seen_at{};
+    };
+
+    std::unordered_map<std::string, OutstandingQuery> outstanding_queries_;
+    std::unordered_map<std::string, RecentResponse> recent_responses_;
+};

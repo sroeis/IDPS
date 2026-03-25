@@ -394,3 +394,37 @@ select:focus {
     flex-direction: column;
   }
 }
+
+.topbar-meta-wide {
+  grid-template-columns: repeat(3, minmax(180px, 1fr));
+}
+
+.selection-list {
+  display: grid;
+  gap: 10px;
+  margin-top: 16px;
+}
+
+.selection-item {
+  display: grid;
+  gap: 4px;
+  text-align: left;
+  border-radius: 16px;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.62);
+  color: #1f2933;
+}
+
+.selection-item strong {
+  font-size: 0.95rem;
+}
+
+.selection-item span,
+.table-note {
+  color: #6c5a4d;
+  font-size: 0.85rem;
+}
+
+.table-note {
+  max-width: 320px;
+}

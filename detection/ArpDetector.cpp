@@ -1,198 +1,119 @@
 #include "ArpDetector.h"
 #include <algorithm>
-#include <chrono>
-#include <iomanip>
-#include <iostream>
 #include <sstream>
+#include "DetectionUtils.h"
 
-ArpDetector::ArpDetector(DatabaseManager& db) : db_(db) {
+namespace {
+Finding buildArpFinding(const Packet& packet, const DetectionContext& context, const std::string& previous_mac, int confidence, int conflict_count)
+{
+    Finding finding;
+    finding.attack_id = 1;
+    finding.alert_type = "ARP_SPOOFING";
+    finding.confidence = confidence;
+    finding.src_ip = packet.arp_sender_ip;
+    finding.src_mac = packet.arp_sender_mac;
+    finding.dst_ip = packet.arp_target_ip;
+    finding.dst_mac = packet.arp_target_mac;
+    if (!context.network.interface_name.empty()) {
+        finding.interface_name = context.network.interface_name;
+    }
+    finding.block_ip = packet.arp_sender_ip;
+    finding.block_mac = packet.arp_sender_mac;
+
+    std::ostringstream msg;
+    msg << "ARP spoofing detected for IP " << packet.arp_sender_ip
+        << ": trusted MAC " << previous_mac
+        << ", observed MAC " << packet.arp_sender_mac
+        << ", confidence " << confidence
+        << ", conflicts " << conflict_count;
+    finding.message = msg.str();
+
+    std::ostringstream evidence;
+    evidence << "{"
+             << "\"sender_ip\":" << QuoteJson(packet.arp_sender_ip) << ","
+             << "\"sender_mac\":" << QuoteJson(packet.arp_sender_mac) << ","
+             << "\"trusted_mac\":" << QuoteJson(previous_mac) << ","
+             << "\"target_ip\":" << QuoteJson(packet.arp_target_ip) << ","
+             << "\"opcode\":" << packet.arp_opcode << ","
+             << "\"conflict_count\":" << conflict_count
+             << "}";
+    finding.evidence_json = evidence.str();
+    return finding;
+}
 }
 
-void ArpDetector::ProcessArpPacket(const Packet& packet, const Signature& sig) {
-    if (packet.eth_type != ETH_P_ARP) {
+void ArpDetector::promoteBinding(ArpBinding& binding, bool trusted, bool gateway_binding)
+{
+    binding.confidence = std::min(100, binding.confidence + (trusted ? 20 : 10));
+    binding.trusted = trusted || binding.confidence >= 80;
+    binding.gateway_binding = binding.gateway_binding || gateway_binding;
+}
+
+void ArpDetector::ObserveIpTraffic(const Packet& packet, DetectionContext& context)
+{
+    if (packet.src_ip.empty() || packet.src_mac.empty()) {
         return;
     }
 
-    // Only process ARP replies (opcode 2) for spoofing detection
-    // ARP requests (opcode 1) are normal and we can learn from them too
-    if (packet.arp_opcode == 2) {  // ARP Reply
-        if (!IsValidArpReply(packet)) {
-            return;
-        }
+    auto& binding = context.arp_bindings[packet.src_ip];
+    if (binding.ip.empty()) {
+        binding.ip = packet.src_ip;
+        binding.mac = packet.src_mac;
+        binding.confidence = 55;
+        binding.first_seen = std::chrono::steady_clock::now();
+    }
 
-        if (DetectArpSpoofing(packet, sig)) {
-            std::cout << "[ARP DETECTOR] Potential ARP spoofing detected!" << std::endl;
-        }
-    } else if (packet.arp_opcode == 1) {  // ARP Request
-        // Learn from ARP requests as well (sender info is in the request)
-        UpdateArpTable(packet.arp_sender_ip, packet.arp_sender_mac);
+    if (binding.mac == packet.src_mac) {
+        binding.last_seen = std::chrono::steady_clock::now();
+        promoteBinding(binding, binding.trusted, binding.gateway_binding);
     }
 }
 
-bool ArpDetector::DetectArpSpoofing(const Packet& packet, const Signature& sig) {
-    std::lock_guard<std::mutex> lock(arp_table_mutex_);
-
-    const std::string& sender_ip = packet.arp_sender_ip;
-    const std::string& sender_mac = packet.arp_sender_mac;
-
-    if (sender_ip.empty() || sender_mac.empty()) {
-        return false;
+std::vector<Finding> ArpDetector::Process(const Packet& packet, DetectionContext& context, const Signature&)
+{
+    std::vector<Finding> findings;
+    if (packet.eth_type != ETH_P_ARP || packet.arp_sender_ip.empty() || packet.arp_sender_mac.empty()) {
+        return findings;
     }
 
-    // Same MAC moving to a new IP can happen legitimately (for example DHCP),
-    // so update our learned tables without flagging spoofing for that alone.
-    auto mac_it = mac_to_ip_.find(sender_mac);
-    if (mac_it != mac_to_ip_.end() && mac_it->second != sender_ip) {
-        arp_table_.erase(mac_it->second);
-        mac_it->second = sender_ip;
-        UpdateArpTableLocked(sender_ip, sender_mac);
-        return false;
-    }
+    const auto now = std::chrono::steady_clock::now();
+    auto& binding = context.arp_bindings[packet.arp_sender_ip];
+    const bool is_gateway_ip = context.network.gateway_ip && *context.network.gateway_ip == packet.arp_sender_ip;
 
-    // Check if we have a mapping for this IP
-    auto it = arp_table_.find(sender_ip);
-    if (it != arp_table_.end()) {
-        // We have a previous mapping
-        if (it->second != sender_mac) {
-            // CONFLICT: Same IP, different MAC address!
-            std::cout << "[ARP DETECTOR] Conflict detected: IP " << sender_ip
-                      << " was mapped to " << it->second
-                      << " but now claims to be " << sender_mac << std::endl;
-            HandleArpSpoofing(packet, it->second, sig);
-            return true;
+    if (binding.ip.empty()) {
+        binding.ip = packet.arp_sender_ip;
+        binding.mac = packet.arp_sender_mac;
+        binding.first_seen = now;
+        binding.last_seen = now;
+        binding.confidence = is_gateway_ip ? 90 : (packet.arp_opcode == 2 ? 55 : 45);
+        binding.trusted = is_gateway_ip;
+        binding.gateway_binding = is_gateway_ip;
+        if (is_gateway_ip && !context.network.gateway_mac) {
+            context.network.gateway_mac = packet.arp_sender_mac;
         }
+        return findings;
+    }
+
+    binding.last_seen = now;
+    if (binding.mac == packet.arp_sender_mac) {
+        promoteBinding(binding, binding.trusted || is_gateway_ip, binding.gateway_binding || is_gateway_ip);
+        if (is_gateway_ip && !context.network.gateway_mac) {
+            context.network.gateway_mac = packet.arp_sender_mac;
+        }
+        return findings;
+    }
+
+    binding.conflict_count += 1;
+    repeated_conflicts_[packet.arp_sender_ip] += 1;
+    int confidence = 65;
+    if (is_gateway_ip || binding.gateway_binding) {
+        confidence = 95;
+    } else if (binding.trusted) {
+        confidence = 88;
     } else {
-        // First time seeing this IP-MAC pair, add it to our table
-        UpdateArpTableLocked(sender_ip, sender_mac);
+        confidence = std::min(85, 60 + repeated_conflicts_[packet.arp_sender_ip] * 8);
     }
 
-    return false;
-}
-
-void ArpDetector::HandleArpSpoofing(const Packet& packet, const std::string& conflicting_mac, const Signature& sig) {
-    // Active verification of the old IP is intentionally deferred here because
-    // another host, a sleeping device, or the attacker itself could answer and
-    // make that probe unreliable as the deciding signal.
-    const std::string& sender_ip = packet.arp_sender_ip;
-    const std::string& sender_mac = packet.arp_sender_mac;
-
-    auto now = std::chrono::steady_clock::now();
-    const int conflict_window_seconds = std::max(1, sig.threshold_window_seconds);
-    const int conflict_threshold = std::max(1, sig.threshold_count);
-    
-    // Get or create suspicious activity record
-    auto& activity = suspicious_ips_[sender_ip];
-
-    // Check if conflicts are within time window
-    if (activity.first_seen.time_since_epoch().count() == 0) {
-        activity.first_seen = now;
-        activity.conflict_count = 0;
-    }
-    activity.last_seen = now;
-
-    // Check if we're still within the time window
-    auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(
-        now - activity.first_seen).count();
-    
-    if (elapsed > conflict_window_seconds) {
-        // Reset if outside window
-        activity.conflict_count = 1;
-        activity.first_seen = now;
-    } else {
-        activity.conflict_count++;
-    }
-
-    std::cout << "[ARP DETECTOR] Conflict count for " << sender_ip 
-              << ": " << activity.conflict_count << std::endl;
-    
-    // Send alert if threshold reached
-    if (activity.conflict_count >= conflict_threshold) {
-        std::ostringstream alert_msg;
-        alert_msg << "ARP Spoofing Alert: IP " << sender_ip
-                  << " is claiming MAC " << sender_mac
-                  << " but was previously mapped to " << conflicting_mac
-                  << ". Conflict count: " << activity.conflict_count;
-
-        std::cout << "[ARP DETECTOR] " << alert_msg.str() << std::endl;
-
-        if (sig.action == "LOG") {
-            DatabaseManager::LogContext log_context;
-            log_context.src_ip = sender_ip;
-            log_context.src_mac = sender_mac;
-            db_.createLog("SIGNATURE_LOG", alert_msg.str(), log_context);
-            return;
-        }
-
-        const auto alert_id = db_.createAlert(
-            "ARP_SPOOFING",
-            alert_msg.str(),
-            sig.id,
-            sender_ip,
-            sender_mac);
-
-        DatabaseManager::LogContext alert_context;
-        alert_context.src_ip = sender_ip;
-        alert_context.src_mac = sender_mac;
-        if (alert_id > 0) {
-            alert_context.alert_id = alert_id;
-        }
-        db_.createLog("ALERT_EMITTED", alert_msg.str(), alert_context);
-
-        if (sig.action == "ALERT" || sig.action == "BLOCK" || sig.action == "DROP") {
-            SendAlert(alert_msg.str(), db_);
-        }
-
-        // Block if the signature action requires it
-        if (sig.action == "BLOCK" || sig.action == "DROP") {
-            std::cout << "[ARP DETECTOR] Blocking IP " << sender_ip 
-                      << " due to repeated ARP spoofing attempts" << std::endl;
-            
-            // Block the IP
-            db_.addBlock(BLOCK_TYPE_IP, sender_ip);  // 0 = IP block
-            
-            // Also block the MAC address
-            db_.addBlock(BLOCK_TYPE_MAC, sender_mac);  // 1 = MAC block  
-
-            std::ostringstream block_msg;
-            block_msg << "ARP Spoofing Block: IP " << sender_ip
-                      << " and MAC " << sender_mac
-                      << " have been blocked due to repeated ARP spoofing attempts.";
-
-            const auto block_alert_id = db_.createAlert(
-                "ARP_SPOOFING_BLOCK",
-                block_msg.str(),
-                sig.id,
-                sender_ip,
-                sender_mac);
-
-            DatabaseManager::LogContext block_context;
-            block_context.src_ip = sender_ip;
-            block_context.src_mac = sender_mac;
-            if (block_alert_id > 0) {
-                block_context.alert_id = block_alert_id;
-            }
-            db_.createLog("ALERT_EMITTED", block_msg.str(), block_context);
-            SendAlert(block_msg.str(), db_);
-        }
-    }
-}
-
-void ArpDetector::UpdateArpTable(const std::string& ip, const std::string& mac) {
-    std::lock_guard<std::mutex> lock(arp_table_mutex_);
-    UpdateArpTableLocked(ip, mac);
-}
-
-void ArpDetector::UpdateArpTableLocked(const std::string& ip, const std::string& mac) {
-    arp_table_[ip] = mac;
-    mac_to_ip_[mac] = ip;
-}
-
-bool ArpDetector::IsValidArpReply(const Packet& packet) {
-    // Basic validation: check if it's an ARP reply
-    return packet.arp_opcode == 2 && !packet.arp_sender_ip.empty() && !packet.arp_sender_mac.empty();
-}
-
-std::map<std::string, std::string> ArpDetector::GetArpTable() const {
-    std::lock_guard<std::mutex> lock(arp_table_mutex_);
-    return std::map<std::string, std::string>(arp_table_.begin(), arp_table_.end());
+    findings.push_back(buildArpFinding(packet, context, binding.mac, confidence, repeated_conflicts_[packet.arp_sender_ip]));
+    return findings;
 }
