@@ -1,49 +1,43 @@
+![Dashboard](ScreenShot1.png)
+# IDPS
+
+IDPS is a Linux-based intrusion detection and prevention system designed to protect a network from threats and malicious actors. It uses eBPF/XDP at the kernel level to inspect traffic early and drop packets that match blocked rules, while allowing normal traffic to continue.
+
+The main detection and prevention engine is written in C++. It connects to the eBPF/XDP layer, receives packet events, and passes them through the relevant detectors. The engine loads attack signatures from the database, and those signatures define detection parameters, response actions, and thresholds for different types of attacks.
+Currently the supported detectors are:
+* SYN flood DoS
+* ARP spoofing
+* IP spoofing
+* DNS spoofing
+* DHCP spoofing
+* Traffic spike
+* Evil Twin
+
+When a detector identifies suspicious activity, the prevention layer applies the action defined by the matching signature. Depending on the configuration, this can trigger an alert email, block an IP address or MAC address, or log the finding to the database.
+
+The project also includes a web dashboard built with React, connected to a Node.js backend that serves as an API for the PostgreSQL database. The backend and database run in separate Docker containers. Through the dashboard, users can monitor network activity, view alerts and detected attacks, inspect traffic statistics, manage signatures, and control parts of the IDPS configuration.
+
+## Testing
+
+To test the detection pipeline, the project also includes a Python-based attack harness in [Python/main.py](beer_sheva-102-idps/Python/main.py). It is intended to run from a second machine on the same network as the IDPS host and generates traffic for each supported detection scenario.
+
+The supported test scenarios are:
+
+* SYN flood DoS
+* ARP spoofing
+* IP spoofing
+* DNS spoofing
+* DHCP spoofing
+* Traffic spike
+* Evil Twin
+
+The automated "run all" flow covers the packet-based tests. Evil Twin testing is handled separately because it requires setting up a rogue Wi-Fi access point.
+
+
+
+
+
 # Project Setup
-
-## Prerequisites
-
-1. **Install Docker**
-
-```bash
-# For Ubuntu/Debian
-sudo apt update
-sudo apt install -y docker.io docker-compose
-sudo systemctl enable --now docker
-```
-
-More info: [https://docs.docker.com/get-docker/](https://docs.docker.com/get-docker/)
-
-2. **Install Node.js and npm**
-
-```bash
-sudo apt install -y nodejs npm
-```
-
-3. **Install libpq (PostgreSQL client library)**
-
-```bash
-sudo apt install -y libpq-dev
-```
-
-4. **Install curl**
-
-```bash
-sudo apt install libcurl4-gnutls-dev
-```
-
-5. **Install Visual Studio Code**
-
-```bash
-# Download and install from https://code.visualstudio.com/
-# Then you can open project with:
-code .
-```
-
-6. **Install make**
-
-```bash
-sudo apt install -y make
-```
 
 ## How to Run
 
@@ -54,13 +48,21 @@ git clone <repo-url>
 cd <repo-folder>
 ```
 
-2. **Create the environment file**
+2. **Install dependencies**
 
-create a file called .env
+This project includes an installer script for Ubuntu/Debian systems:
+
+```bash
+./scripts/install_dependencies.sh
+```
+
+3. **Create the environment file**
+
+Create a file called `.env` in the project root.
 
 Edit `.env` with:
 
-```
+```env
 SERVER_HOST=localhost
 SERVER_PORT=3001
 POSTGRES_HOST=idps_postgres
@@ -68,70 +70,57 @@ POSTGRES_PORT=5432
 POSTGRES_USER=idps
 POSTGRES_PASSWORD=idps123
 POSTGRES_DB=idpsdb
+
+FROM_MAIL=example@xyz.com
+PASSWORD=your email access token
 ```
 
-3. **Build and start the project (first time or after Dockerfile/DB changes)**
+4. **Start the project**
+
+This script starts Docker, runs the frontend, builds the native project with `make`, and launches `./idps` with `sudo`:
 
 ```bash
-docker compose --env-file .env up 
+./scripts/run_project.sh
 ```
 
-4. **Run normally (after first build)**
+## Access
+
+* Backend API: `http://localhost:3001/api`
+* Frontend: `http://localhost:5173/`
+
+## Useful Manual Commands
+
+If you want to run something inside the database container:
 
 ```bash
-docker compose up --build
-
-
-
-if you want to run something inside the database in docker do the following:
-press 'd' to detach after running compose up 
-after that enter this command:
-
 docker exec -it idps_postgres psql -U idps idpsdb
-
-after that you can execute commands
-do \dt to see the tables
-\d blacklist to see what that table looks like
-or just run sql code.
 ```
 
-5. **Run React Frontend**
+After that you can execute SQL commands such as:
 
-```bash
-cd web/MainGUI
-npm install
-npm run dev
+```sql
+\dt
+\d blacklist
 ```
 
-6. **Using Make **
+Useful debugging commands:
 
 ```bash
-# Build project using Makefile
-make
-
-# Run project (executable ./idps)
-./idps
-# or as root if needed
-sudo ./idps
-
-#open a udp connection at port 9999
+# Open a UDP connection at port 9999
 nc -u -l 9999
 
-#opens the file where the bpf_printk prints to.
+# Open the file where bpf_printk writes logs
 sudo cat /sys/kernel/debug/tracing/trace_pipe
 
 # Clean build artifacts
 make clean
 ```
 
-## Access
+## Reset Database
 
-* Backend API: `http://localhost:3001/api/blacklist`
-* Frontend: `http://localhost:5173/`
-
-## Reset database (if needed)
+If you need to fully reset the database:
 
 ```bash
 docker compose down -v
-docker compose --env-file .env up --build
+./scripts/run_project.sh
 ```
